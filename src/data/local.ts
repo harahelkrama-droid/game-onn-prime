@@ -2,6 +2,17 @@ import { uid } from '../lib/cn'
 import { validatePermanentEmail } from '../lib/emailValidation'
 import { jikanToAnimeInput, searchAnime, type JikanAnime } from '../lib/jikan'
 import {
+  firebaseCreateEmailPassword,
+  firebaseLogout,
+  firebaseSendPasswordReset,
+  firebaseSignInEmailPassword,
+  firebaseSignInGoogle,
+  firebaseSyncUserCredentials,
+  getActiveFirebaseConfig,
+  sendFirebaseRealSms,
+  verifyFirebaseRealSms,
+} from './firebaseAuth'
+import {
   DataError,
   isDesignatedAdminEmail,
   normalizeEmailInput,
@@ -145,6 +156,7 @@ const DEMO_SEEDS: ReadonlyArray<{
 
 export function createLocalData(options: LocalDataOptions = {}): DataClient {
   const storage = options.storage === undefined ? defaultStorage() : options.storage
+  const useFirebase = options.storage === undefined && getActiveFirebaseConfig() !== null
   const search =
     options.search ?? (async (query: string) => (await searchAnime(query, 1)).items)
   const authListeners = new Set<AuthListener>()
@@ -247,7 +259,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
   }
 
   return {
-    mode: 'demo',
+    mode: useFirebase ? 'supabase' : 'demo',
 
     // ---- autenticação ----------------------------------------------------
     async getSession() {
@@ -263,13 +275,42 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
     },
 
     async signIn(email, password) {
-      const state = read()
       const normalized = normalizeEmailInput(email)
+      if (useFirebase) {
+        try {
+          const fbUser = await firebaseSignInEmailPassword(normalized, password)
+          const state = read()
+          let user = findByEmail(state, normalized) ?? state.users[fbUser.uid]
+          if (!user) {
+            user = {
+              id: fbUser.uid,
+              email: normalized,
+              phone: fbUser.phoneNumber ?? null,
+              name: fbUser.displayName || normalized.split('@')[0] || 'Usuário',
+              avatarUrl: fbUser.photoURL ?? null,
+              isAdmin: isDesignatedAdminEmail(normalized),
+              hasPassword: true,
+              profileCompleted: true,
+            }
+            state.users[user.id] = user
+          }
+          state.sessionUserId = user.id
+          write(state)
+          emitAuth(user)
+          return
+        } catch (err) {
+          // se ainda não existia senha no Firebase mas existe sessão confirmada localmente, cai na validação local abaixo
+          const localMatch = findByEmail(read(), normalized)
+          if (!localMatch) throw err
+        }
+      }
+
+      const state = read()
       const user = findByEmail(state, normalized)
       if (!user) {
         if (isDesignatedAdminEmail(normalized)) {
           throw new DataError(
-            'Sua conta de administrador ainda não tem senha. Use a opção "Entrar com código de 6 dígitos" para receber o código e criar sua senha.',
+            'Sua conta de administrador ainda não tem senha. Use a opção "Código de 6 dígitos" para receber o código e criar sua senha.',
           )
         }
         throw new DataError('E-mail ou senha incorretos.')
@@ -297,9 +338,15 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         throw new DataError('Esse e-mail já está cadastrado. Tente entrar.')
       }
 
+      let id = uid()
+      if (useFirebase) {
+        const fbUser = await firebaseCreateEmailPassword(normalized, password, name.trim())
+        id = fbUser.uid
+      }
+
       const hasAdmin = Object.values(state.users).some((user) => user.isAdmin)
       const user: DemoUser = {
-        id: uid(),
+        id,
         email: normalized,
         phone: null,
         name: name.trim() || normalized.split('@')[0] || 'Usuário',
@@ -319,8 +366,32 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
     },
 
     async signInWithGoogle() {
+      if (useFirebase) {
+        const fbUser = await firebaseSignInGoogle()
+        const state = read()
+        const email = normalizeEmailInput(fbUser.email ?? '')
+        let user = (email ? findByEmail(state, email) : undefined) ?? state.users[fbUser.uid]
+        if (!user) {
+          user = {
+            id: fbUser.uid,
+            email,
+            phone: fbUser.phoneNumber ?? null,
+            name: fbUser.displayName || (email ? email.split('@')[0] : 'Usuário'),
+            avatarUrl: fbUser.photoURL ?? null,
+            isAdmin: isDesignatedAdminEmail(email),
+            hasPassword: false,
+            profileCompleted: true,
+          }
+          state.users[user.id] = user
+        }
+        state.sessionUserId = user.id
+        write(state)
+        emitAuth(user)
+        return
+      }
+
       throw new DataError(
-        'O login com Google só funciona depois de configurar o Supabase. No modo demonstração, use código de 6 dígitos ou e-mail e senha.',
+        'Para entrar com Google ou enviar SMS real, clique em "Ativar Firebase / SMS real" no topo da página.',
       )
     },
 
@@ -337,7 +408,6 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         throw new DataError('Digite um telefone válido com DDD (ex.: 41 99999-9999).')
       }
 
-      const code = options.fixedOtpCode ?? generateSixDigitCode()
       const emailToBind = otpOptions?.emailToBind
         ? normalizeEmailInput(otpOptions.emailToBind)
         : undefined
@@ -346,6 +416,21 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         if (boundErr) throw new DataError(boundErr)
       }
 
+      // Quando o Firebase está conectado e o canal é SMS, dispara o SMS REAL do Google!
+      if (useFirebase && channel === 'phone' && !options.fixedOtpCode) {
+        const real = await sendFirebaseRealSms(target)
+        state.otps[`${channel}:${real.target}`] = {
+          channel,
+          target: real.target,
+          code: '__FIREBASE_REAL_SMS__',
+          expiresAt: Date.now() + 10 * 60 * 1000,
+          emailToBind,
+        }
+        write(state)
+        return { target: real.target }
+      }
+
+      const code = options.fixedOtpCode ?? generateSixDigitCode()
       state.otps[`${channel}:${target}`] = {
         channel,
         target,
@@ -370,14 +455,21 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       const key = `${channel}:${target}`
       const pending = state.otps[key]
-      if (!pending || pending.expiresAt < Date.now() || pending.code !== code) {
-        throw new DataError('Código inválido ou expirado. Peça um novo código.')
-      }
-      delete state.otps[key]
-
       const boundEmail = otpOptions?.emailToBind
         ? normalizeEmailInput(otpOptions.emailToBind)
-        : pending.emailToBind
+        : pending?.emailToBind
+
+      let firebaseUid: string | null = null
+      if (useFirebase && channel === 'phone' && pending?.code === '__FIREBASE_REAL_SMS__') {
+        const fbUser = await verifyFirebaseRealSms(target, code)
+        firebaseUid = fbUser.uid
+        delete state.otps[key]
+      } else {
+        if (!pending || pending.expiresAt < Date.now() || pending.code !== code) {
+          throw new DataError('Código inválido ou expirado. Peça um novo código.')
+        }
+        delete state.otps[key]
+      }
 
       let user =
         channel === 'email'
@@ -388,7 +480,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         const email = channel === 'email' ? target : boundEmail ?? ''
         const isAdmin = isDesignatedAdminEmail(email)
         user = {
-          id: uid(),
+          id: firebaseUid ?? uid(),
           email,
           phone: channel === 'phone' ? target : null,
           name:
@@ -413,15 +505,20 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
     },
 
     async signOut() {
+      if (useFirebase) await firebaseLogout()
       const state = read()
       state.sessionUserId = null
       write(state)
       emitAuth(null)
     },
 
-    async resetPassword() {
+    async resetPassword(email) {
+      if (useFirebase) {
+        await firebaseSendPasswordReset(email)
+        return
+      }
       throw new DataError(
-        'No modo demonstração, use "Entrar com código de 6 dígitos" na tela de login para criar uma nova senha.',
+        'No modo demonstração, use "Código de 6 dígitos" na tela de login para criar uma nova senha.',
       )
     },
 
@@ -450,6 +547,19 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       user.hasPassword = true
       user.passwordValue = password
+      if (useFirebase) {
+        await firebaseSyncUserCredentials({
+          email: user.email || undefined,
+          password,
+        })
+        if (user.email) {
+          try {
+            await firebaseCreateEmailPassword(user.email, password, user.name)
+          } catch {
+            // conta e-mail já criada ou vinculada
+          }
+        }
+      }
       write(state)
       emitAuth(user)
     },
@@ -492,6 +602,21 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       if (input.password) {
         user.hasPassword = true
         user.passwordValue = input.password
+      }
+
+      if (useFirebase) {
+        await firebaseSyncUserCredentials({
+          displayName: cleanName,
+          email: user.email || undefined,
+          password: input.password,
+        })
+        if (user.email && input.password) {
+          try {
+            await firebaseCreateEmailPassword(user.email, input.password, cleanName)
+          } catch {
+            // conta já existente no Firebase
+          }
+        }
       }
 
       write(state)

@@ -9,10 +9,10 @@ Site completo de avaliação e diário de animes com **React + Tailwind CSS + Su
 - **Animes da Temporada Atual (`/seasons/now`):** na página inicial com capa, nome, nota do MyAnimeList e botão **"Adicionar na minha lista"**.
 - **Cadastro em etapas sem e-mail temporário (`/cadastro`):**
   1. Pede **apenas o e-mail pessoal** (bloqueando e-mails temporários/descartáveis como `yopmail`, `tempmail`, `10minutemail`, `guerrillamail`, `mailinator`, etc.).
-  2. Pede para escolher **um dos dois métodos** para confirmar a conta: **Código por E-mail** ou **Código por SMS** (envio real via Supabase + Twilio).
+  2. Pede para escolher **um dos dois métodos** para confirmar a conta: **Código por E-mail** ou **Código por SMS** (envio real via **Firebase Authentication** do Google, sem precisar de Twilio!).
   3. Valida o código de 6 dígitos.
   4. Conclui o perfil pedindo **Nome, Data de nascimento e Idade** (calculada automaticamente pela data e validada) + criação de senha.
-- **Envio REAL de SMS:** veja o guia completo passo a passo em **[`PASSO-A-PASSO-SMS.md`](./PASSO-A-PASSO-SMS.md)**.
+- **Envio REAL de SMS com Firebase Authentication:** você pode colar o `firebaseConfig` direto pelo botão **"Ativar Firebase / SMS real"** no topo do site (sem mexer em terminal) ou no `.env`. Veja o guia completo em **[`PASSO-A-PASSO-SMS.md`](./PASSO-A-PASSO-SMS.md)**.
 - **Perfil do Administrador liberado automaticamente para `harahellima@gmail.com`** (aceitando também `harahellima@gmail`), sem precisar marcar nenhuma caixinha extra.
 - **Login com E-mail/Senha, Código de 6 dígitos (OTP) e Google via Supabase.** Sem login só visualiza; com login vota, comenta e monta sua lista.
 - **Avaliação 0 a 10 editável**, exibindo **Minha nota** (do dono), **Nota da galera** (média) e total de votantes.

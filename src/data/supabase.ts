@@ -1,6 +1,11 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 import { validatePermanentEmail } from '../lib/emailValidation'
 import {
+  getActiveFirebaseConfig,
+  sendFirebaseRealSms,
+  verifyFirebaseRealSms,
+} from './firebaseAuth'
+import {
   DataError,
   isDesignatedAdminEmail,
   normalizeEmailInput,
@@ -355,6 +360,12 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
         const boundErr = validatePermanentEmail(boundEmail)
         if (boundErr) throw new DataError(boundErr)
       }
+
+      // Se o Firebase Authentication estiver configurado, usa o SMS REAL do Google (sem precisar de Twilio!)
+      if (getActiveFirebaseConfig()) {
+        return sendFirebaseRealSms(target)
+      }
+
       const { error } = await auth.signInWithOtp({
         phone: target,
         options: {
@@ -371,10 +382,45 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
       channel: OtpChannel,
       rawTarget: string,
       rawCode: string,
+      otpOptions,
     ): Promise<OtpVerifyResult> {
       const token = rawCode.replace(/\D/g, '')
       if (token.length !== 6) {
         throw new DataError('Digite o código completo de 6 dígitos.')
+      }
+
+      if (channel === 'phone' && getActiveFirebaseConfig()) {
+        const fbUser = await verifyFirebaseRealSms(rawTarget, token)
+        const boundEmail = otpOptions?.emailToBind
+          ? normalizeEmailInput(otpOptions.emailToBind)
+          : undefined
+        // garante sessão no Supabase vinculada ao usuário confirmado no Firebase
+        const syntheticEmail =
+          boundEmail || `${fbUser.uid.slice(0, 12)}@sms-verificado.diarioanimes.app`
+        const tempSecret = `FbSms#${fbUser.uid.slice(0, 16)}`
+        const signInAttempt = await auth.signInWithPassword({
+          email: syntheticEmail,
+          password: tempSecret,
+        })
+        if (signInAttempt.error) {
+          const signUpAttempt = await auth.signUp({
+            email: syntheticEmail,
+            password: tempSecret,
+            options: {
+              data: {
+                phone_verified_by_firebase: normalizePhoneInput(rawTarget),
+                ...(boundEmail ? { bound_email: boundEmail } : {}),
+              },
+            },
+          })
+          if (signUpAttempt.error) {
+            throw new DataError(translateAuthError(signUpAttempt.error.message))
+          }
+          const meta = (signUpAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
+          return { needsPasswordSetup: !meta.has_password }
+        }
+        const meta = (signInAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
+        return { needsPasswordSetup: !meta.has_password }
       }
 
       const response =
