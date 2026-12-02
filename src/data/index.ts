@@ -4,18 +4,14 @@ import {
   isFirebaseConfigured,
   parseFirebaseSnippet,
   saveRuntimeFirebaseConfig,
+  validateFirebaseSetup,
+  type FirebaseDiagnostic,
   type FirebaseWebConfig,
-} from './firebaseAuth'
+} from './firebaseConfig'
 import { createLocalData } from './local'
 import { createSupabaseData, isSupabaseConfigured, supabase, supabaseInitError } from './supabase'
 import type { DataClient } from './types'
 
-/**
- * Escolhe a implementação de acesso a dados:
- * - com VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY → Supabase + SMS via Firebase Auth
- * - com Firebase configurado (por .env ou colado no painel do site) → Firebase Auth real (SMS + Google + Senha)
- * - sem nenhum → modo demonstração (dados no navegador)
- */
 export const data: DataClient =
   isSupabaseConfigured && supabase ? createSupabaseData(supabase) : createLocalData()
 
@@ -27,8 +23,9 @@ export {
   parseFirebaseSnippet,
   saveRuntimeFirebaseConfig,
   supabaseInitError,
+  validateFirebaseSetup,
 }
-export type { FirebaseWebConfig }
+export type { FirebaseDiagnostic, FirebaseWebConfig }
 export {
   DESIGNATED_ADMIN_EMAIL,
   DataError,

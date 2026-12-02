@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CheckCircle2, Flame, Smartphone, Trash2, X } from 'lucide-react'
+import { CheckCircle2, Flame, ShieldAlert, Smartphone, Trash2, X } from 'lucide-react'
 import {
   clearRuntimeFirebaseConfig,
   getActiveFirebaseConfig,
@@ -7,6 +7,8 @@ import {
   isSupabaseConfigured,
   parseFirebaseSnippet,
   saveRuntimeFirebaseConfig,
+  validateFirebaseSetup,
+  type FirebaseDiagnostic,
 } from '../../data'
 import { Button } from '../ui/Button'
 
@@ -39,6 +41,8 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
     active ? JSON.stringify(active, null, 2) : '',
   )
   const [error, setError] = useState<string | null>(null)
+  const [diagnostic, setDiagnostic] = useState<FirebaseDiagnostic | null>(null)
+  const [validating, setValidating] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -53,15 +57,39 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
 
   if (!open) return null
 
-  const handleSaveFirebase = (event: FormEvent) => {
-    event.preventDefault()
+  const handleTestOnly = async () => {
     setError(null)
+    setDiagnostic(null)
     try {
       const parsed = parseFirebaseSnippet(snippet)
+      setValidating(true)
+      const result = await validateFirebaseSetup(parsed)
+      setDiagnostic(result)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Configuração inválida.')
+    } finally {
+      setValidating(false)
+    }
+  }
+
+  const handleSaveFirebase = async (event: FormEvent) => {
+    event.preventDefault()
+    setError(null)
+    setDiagnostic(null)
+    try {
+      const parsed = parseFirebaseSnippet(snippet)
+      setValidating(true)
+      const result = await validateFirebaseSetup(parsed)
+      if (!result.ok) {
+        setDiagnostic(result)
+        setValidating(false)
+        return
+      }
       saveRuntimeFirebaseConfig(parsed)
       window.location.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Configuração inválida.')
+      setValidating(false)
     }
   }
 
@@ -89,10 +117,11 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
               className="flex items-center gap-2 font-display text-xl font-bold text-zinc-100"
             >
               <Flame className="size-5 text-amber-400" aria-hidden="true" />
-              Ativar SMS Real com Firebase Authentication (sem Twilio!)
+              Validar e Ativar Firebase Authentication (SMS Real)
             </h2>
             <p className="mt-1 text-sm text-zinc-400">
-              Siga os 4 passos rápidos abaixo e cole seu <code className="text-lilac-300">firebaseConfig</code> aqui mesmo — não precisa mexer em terminal!
+              Cole seu <code className="text-lilac-300">firebaseConfig</code> abaixo e clique em{' '}
+              <strong>Testar / Validar</strong> — o site verifica na hora se a chave, o Authentication e o domínio estão prontos!
             </p>
           </div>
           <button
@@ -114,7 +143,7 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           ))}
         </ol>
 
-        <form onSubmit={handleSaveFirebase} className="mt-5 space-y-3 rounded-2xl border border-lilac-400/25 bg-night-950/80 p-4">
+        <form onSubmit={(event) => void handleSaveFirebase(event)} className="mt-5 space-y-3 rounded-2xl border border-lilac-400/25 bg-night-950/80 p-4">
           <label
             htmlFor="firebase-snippet-box"
             className="block text-xs font-semibold tracking-wide text-lilac-200 uppercase"
@@ -136,6 +165,31 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
             </p>
           ) : null}
 
+          {diagnostic ? (
+            <div
+              role="status"
+              className={
+                diagnostic.ok
+                  ? 'rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3.5 py-3 text-xs text-emerald-200'
+                  : 'rounded-xl border border-amber-400/35 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-200'
+              }
+            >
+              <p className="flex items-center gap-1.5 font-semibold">
+                {diagnostic.ok ? (
+                  <CheckCircle2 className="size-4 shrink-0 text-emerald-300" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="size-4 shrink-0 text-amber-300" aria-hidden="true" />
+                )}
+                {diagnostic.summary}
+              </p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[11px] opacity-90">
+                {diagnostic.details.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             {active ? (
               <Button
@@ -149,16 +203,28 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
               </Button>
             ) : (
               <span className="text-[11px] text-zinc-500">
-                Para deixar fixo para todos os visitantes, coloque também no arquivo <code>.env</code> (veja <code>PASSO-A-PASSO-SMS.md</code>).
+                Validação automática em menos de 2 segundos.
               </span>
             )}
-            <Button
-              type="submit"
-              size="sm"
-              leftIcon={<CheckCircle2 className="size-4" aria-hidden="true" />}
-            >
-              Salvar e ativar SMS Real
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={validating}
+                onClick={() => void handleTestOnly()}
+              >
+                Validar configuração
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                loading={validating}
+                leftIcon={<CheckCircle2 className="size-4" aria-hidden="true" />}
+              >
+                Validar e Salvar
+              </Button>
+            </div>
           </div>
         </form>
       </div>
@@ -166,11 +232,36 @@ function SetupDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
   )
 }
 
-/** Barra superior para ativar rapidamente o Firebase Authentication (SMS real) quando ainda não está configurado. */
+/** Barra superior para validar ou ajustar o Firebase Authentication a qualquer momento. */
 export function DemoBanner() {
   const [open, setOpen] = useState(false)
 
-  if (isSupabaseConfigured || isFirebaseConfigured) return null
+  if (isSupabaseConfigured) return null
+
+  if (isFirebaseConfigured) {
+    return (
+      <>
+        <div className="border-b border-emerald-400/20 bg-emerald-500/8 px-4 py-1.5 text-xs text-emerald-200">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <p className="flex items-center gap-2">
+              <CheckCircle2 className="size-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>
+                <strong>Firebase Authentication ativo</strong> — SMS real conectado.
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="font-semibold underline underline-offset-2 hover:text-white"
+            >
+              Validar / Editar Firebase
+            </button>
+          </div>
+        </div>
+        <SetupDialog open={open} onClose={() => setOpen(false)} />
+      </>
+    )
+  }
 
   return (
     <>
