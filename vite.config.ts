@@ -58,8 +58,10 @@ export default defineConfig(({ command, mode }) => {
     server: {
       host: '0.0.0.0',
       port: 5173,
-      // permite o host do preview (ex.: https://5173-xxxx.e2b.app)
-      allowedHosts: true,
+    watch: {
+      ignored: ['**/assets/**', '**/dist/**', '**/index.html', '**/404.html'],
+    },
+    allowedHosts: true,
     },
     preview: {
       host: '0.0.0.0',

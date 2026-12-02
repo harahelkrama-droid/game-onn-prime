@@ -10,7 +10,13 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import type { PublicUserProfile, WatchedAnime } from '../data'
 import { episodesLabel, formatScore, pluralize, seasonLabel, typeLabel } from '../lib/format'
-import { isAbortError, pickCoverUrl, searchAnime, type JikanAnime } from '../lib/jikan'
+import {
+  isAbortError,
+  pickCardCoverUrl,
+  pickCoverUrl,
+  searchAnime,
+  type JikanAnime,
+} from '../lib/jikan'
 import { getSuggestions, type Suggestion } from '../lib/suggestions'
 
 function buildShareUrl(userId: string): string {
@@ -303,7 +309,7 @@ export default function WatchedListPage() {
             </div>
           ) : results.length > 0 ? (
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-              {results.map((item) => {
+              {results.map((item, idx) => {
                 const already = watchedByMalId.has(item.mal_id)
                 return (
                   <li
@@ -312,8 +318,9 @@ export default function WatchedListPage() {
                   >
                     <div className="aspect-[2/3] overflow-hidden bg-night-800">
                       <CoverImage
-                        src={pickCoverUrl(item.images)}
+                        src={pickCardCoverUrl(item.images)}
                         alt={`Capa de ${item.title ?? 'anime'}`}
+                        priority={idx < 4}
                         className="h-full w-full object-cover"
                       />
                     </div>

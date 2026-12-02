@@ -5,14 +5,18 @@ interface CoverImageProps {
   src: string | null | undefined
   alt: string
   className?: string
+  /** use true nos primeiros cards visíveis ou na capa em destaque para puxar imediatamente */
+  priority?: boolean
 }
 
-/** Capa do anime com um substituto elegante quando a imagem falha ou não existe. */
-export function CoverImage({ src, alt, className }: CoverImageProps) {
+/** Capa do anime com shimmer enquanto baixa e substituto elegante quando falha. */
+export function CoverImage({ src, alt, className, priority = false }: CoverImageProps) {
   const [failed, setFailed] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     setFailed(false)
+    setLoaded(false)
   }, [src])
 
   if (!src || failed) {
@@ -42,10 +46,16 @@ export function CoverImage({ src, alt, className }: CoverImageProps) {
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : 'auto'}
       decoding="async"
+      referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={className}
+      className={cn(
+        !loaded && 'bg-night-800 animate-pulse',
+        className,
+      )}
     />
   )
 }
