@@ -12,6 +12,7 @@ import {
   data as defaultData,
   isDesignatedAdminEmail,
   type AuthUser,
+  type CompleteProfileInput,
   type DataClient,
   type OtpChannel,
   type OtpSendResult,
@@ -42,6 +43,7 @@ interface AuthContextValue {
   signOut: () => Promise<void>
   resetPassword: (email: string) => Promise<void>
   updatePassword: (password: string, options?: { email?: string }) => Promise<void>
+  completeRegistrationProfile: (input: CompleteProfileInput) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -68,7 +70,7 @@ export function AuthProvider({ children, client = defaultData }: AuthProviderPro
 
       setUser(nextUser)
       userSignatureRef.current = nextUser
-        ? `${nextUser.id}:${nextUser.email}:${Boolean(nextUser.hasPassword)}`
+        ? `${nextUser.id}:${nextUser.email}:${nextUser.name}:${Boolean(nextUser.hasPassword)}:${Boolean(nextUser.profileCompleted)}`
         : null
 
       if (!nextUser) {
@@ -99,7 +101,7 @@ export function AuthProvider({ children, client = defaultData }: AuthProviderPro
 
     const unsubscribe = client.onAuthChange((nextUser) => {
       const nextSig = nextUser
-        ? `${nextUser.id}:${nextUser.email}:${Boolean(nextUser.hasPassword)}`
+        ? `${nextUser.id}:${nextUser.email}:${nextUser.name}:${Boolean(nextUser.hasPassword)}:${Boolean(nextUser.profileCompleted)}`
         : null
       if (nextSig && nextSig === userSignatureRef.current) return
       void apply(nextUser)
@@ -169,6 +171,13 @@ export function AuthProvider({ children, client = defaultData }: AuthProviderPro
     [client],
   )
 
+  const completeRegistrationProfile = useCallback(
+    async (input: CompleteProfileInput) => {
+      await client.completeRegistrationProfile(input)
+    },
+    [client],
+  )
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -183,6 +192,7 @@ export function AuthProvider({ children, client = defaultData }: AuthProviderPro
       signOut,
       resetPassword,
       updatePassword,
+      completeRegistrationProfile,
     }),
     [
       user,
@@ -197,6 +207,7 @@ export function AuthProvider({ children, client = defaultData }: AuthProviderPro
       signOut,
       resetPassword,
       updatePassword,
+      completeRegistrationProfile,
     ],
   )
 

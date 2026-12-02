@@ -17,6 +17,9 @@ create table if not exists public.profiles (
   email text,
   phone text,
   display_name text,
+  birth_date date,
+  age integer check (age is null or (age >= 0 and age <= 120)),
+  profile_completed boolean not null default false,
   avatar_url text,
   has_password boolean not null default false,
   is_admin boolean not null default false,
@@ -24,7 +27,36 @@ create table if not exists public.profiles (
 );
 
 alter table public.profiles add column if not exists phone text;
+alter table public.profiles add column if not exists birth_date date;
+alter table public.profiles add column if not exists age integer;
+alter table public.profiles add column if not exists profile_completed boolean not null default false;
 alter table public.profiles add column if not exists has_password boolean not null default false;
+
+-- Bloqueia no banco de dados domínios comuns de e-mails temporários/descartáveis
+create or replace function public.is_disposable_email(target_email text)
+returns boolean
+language sql
+immutable
+as $$
+  select lower(split_part(trim(coalesce(target_email, '')), '@', 2)) in (
+    '10minutemail.com', '10minutemail.net', '20minutemail.com', 'burnermail.io',
+    'discard.email', 'dispostable.com', 'dropmail.me', 'emailondeck.com',
+    'emailtemporario.com.br', 'fakeinbox.com', 'fakemail.net', 'getnada.com',
+    'grr.la', 'guerrillamail.com', 'guerrillamail.net', 'guerrillamail.org',
+    'inboxkitten.com', 'invertexto.com', 'mailcatch.com', 'maildrop.cc',
+    'mailinator.com', 'mailnesia.com', 'mailsac.com', 'mohmal.com', 'moakt.com',
+    'mytemp.email', 'nada.email', 'sharklasers.com', 'temp-mail.io', 'temp-mail.org',
+    'tempail.com', 'tempmail.com', 'tempmail.net', 'tempmail.org', 'tempmailo.com',
+    'temporarioemail.com.br', 'throwaway.email', 'throwawaymail.com', 'tmpmail.net',
+    'tmpmail.org', 'trashmail.com', 'trashmail.net', 'tuamaeaquelaursa.com',
+    'wegwerfmail.de', 'yopmail.com', 'yopmail.fr', 'yopmail.net'
+  );
+$$;
+
+alter table public.profiles drop constraint if exists profiles_no_disposable_email;
+alter table public.profiles
+  add constraint profiles_no_disposable_email
+  check (email is null or not public.is_disposable_email(email));
 
 create or replace function public.is_designated_admin_email(target_email text)
 returns boolean
@@ -44,25 +76,55 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, email, phone, display_name, avatar_url, has_password, is_admin)
+  if new.email is not null and public.is_disposable_email(new.email) then
+    raise exception 'E-mails temporários ou descartáveis não são permitidos.';
+  end if;
+
+  insert into public.profiles (
+    id,
+    email,
+    phone,
+    display_name,
+    birth_date,
+    age,
+    profile_completed,
+    avatar_url,
+    has_password,
+    is_admin
+  )
   values (
     new.id,
-    new.email,
+    coalesce(new.email, nullif(trim(new.raw_user_meta_data ->> 'bound_email'), '')),
     new.phone,
     coalesce(
-      new.raw_user_meta_data ->> 'full_name',
-      new.raw_user_meta_data ->> 'name',
-      split_part(coalesce(new.email, new.phone, 'Usuário'), '@', 1)
+      nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''),
+      nullif(trim(new.raw_user_meta_data ->> 'name'), ''),
+      split_part(coalesce(new.email, new.raw_user_meta_data ->> 'bound_email', new.phone, 'Usuário'), '@', 1)
     ),
+    case
+      when (new.raw_user_meta_data ->> 'birth_date') ~ '^\d{4}-\d{2}-\d{2}$'
+        then (new.raw_user_meta_data ->> 'birth_date')::date
+      else null
+    end,
+    case
+      when (new.raw_user_meta_data ->> 'age') ~ '^\d+$'
+        then (new.raw_user_meta_data ->> 'age')::integer
+      else null
+    end,
+    coalesce((new.raw_user_meta_data ->> 'profile_completed')::boolean, false),
     coalesce(new.raw_user_meta_data ->> 'avatar_url', new.raw_user_meta_data ->> 'picture'),
     coalesce((new.raw_user_meta_data ->> 'has_password')::boolean, false),
-    public.is_designated_admin_email(new.email)
+    public.is_designated_admin_email(coalesce(new.email, new.raw_user_meta_data ->> 'bound_email'))
   )
   on conflict (id) do update
   set
     email = coalesce(excluded.email, public.profiles.email),
     phone = coalesce(excluded.phone, public.profiles.phone),
     display_name = coalesce(excluded.display_name, public.profiles.display_name),
+    birth_date = coalesce(excluded.birth_date, public.profiles.birth_date),
+    age = coalesce(excluded.age, public.profiles.age),
+    profile_completed = public.profiles.profile_completed or excluded.profile_completed,
+    has_password = public.profiles.has_password or excluded.has_password,
     avatar_url = coalesce(excluded.avatar_url, public.profiles.avatar_url),
     is_admin = public.profiles.is_admin or public.is_designated_admin_email(excluded.email);
   return new;

@@ -1,4 +1,5 @@
 import { uid } from '../lib/cn'
+import { validatePermanentEmail } from '../lib/emailValidation'
 import { jikanToAnimeInput, searchAnime, type JikanAnime } from '../lib/jikan'
 import {
   DataError,
@@ -12,6 +13,7 @@ import {
   type AnimeStats,
   type AuthListener,
   type AuthUser,
+  type CompleteProfileInput,
   type DataClient,
   type OtpChannel,
   type OtpSendResult,
@@ -117,8 +119,11 @@ function toAuthUser(user: DemoUser): AuthUser {
     email: user.email,
     phone: user.phone ?? null,
     name: user.name,
+    birthDate: user.birthDate ?? null,
+    age: user.age ?? null,
     avatarUrl: user.avatarUrl,
     hasPassword: user.hasPassword,
+    profileCompleted: Boolean(user.profileCompleted),
   }
 }
 
@@ -285,9 +290,9 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
     async signUp(email, password, name): Promise<SignUpResult> {
       const state = read()
       const normalized = normalizeEmailInput(email)
-      if (!normalized || !normalized.includes('@')) {
-        throw new DataError('Digite um e-mail válido.')
-      }
+      const emailErr = validatePermanentEmail(normalized)
+      if (emailErr) throw new DataError(emailErr)
+
       if (findByEmail(state, normalized)) {
         throw new DataError('Esse e-mail já está cadastrado. Tente entrar.')
       }
@@ -298,9 +303,12 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         email: normalized,
         phone: null,
         name: name.trim() || normalized.split('@')[0] || 'Usuário',
+        birthDate: null,
+        age: null,
         avatarUrl: null,
         isAdmin: isDesignatedAdminEmail(normalized) || !hasAdmin,
         hasPassword: true,
+        profileCompleted: true,
         passwordValue: password,
       }
       state.users[user.id] = user
@@ -321,8 +329,9 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       const target =
         channel === 'email' ? normalizeEmailInput(rawTarget) : normalizePhoneInput(rawTarget)
 
-      if (channel === 'email' && (!target || !target.includes('@'))) {
-        throw new DataError('Digite um e-mail válido.')
+      if (channel === 'email') {
+        const emailErr = validatePermanentEmail(target)
+        if (emailErr) throw new DataError(emailErr)
       }
       if (channel === 'phone' && target.replace(/\D/g, '').length < 10) {
         throw new DataError('Digite um telefone válido com DDD (ex.: 41 99999-9999).')
@@ -332,6 +341,10 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       const emailToBind = otpOptions?.emailToBind
         ? normalizeEmailInput(otpOptions.emailToBind)
         : undefined
+      if (emailToBind) {
+        const boundErr = validatePermanentEmail(emailToBind)
+        if (boundErr) throw new DataError(boundErr)
+      }
 
       state.otps[`${channel}:${target}`] = {
         channel,
@@ -422,6 +435,8 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       if (pwOptions?.email) {
         const normalized = normalizeEmailInput(pwOptions.email)
+        const emailErr = validatePermanentEmail(normalized)
+        if (emailErr) throw new DataError(emailErr)
         const existing = findByEmail(state, normalized)
         if (existing && existing.id !== user.id) {
           throw new DataError('Esse e-mail já está vinculado a outra conta.')
@@ -439,11 +454,59 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       emitAuth(user)
     },
 
+    async completeRegistrationProfile(input: CompleteProfileInput) {
+      const cleanName = input.name.trim()
+      if (cleanName.length < 2) {
+        throw new DataError('Informe seu nome ou apelido (mínimo 2 letras).')
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) {
+        throw new DataError('Informe uma data de nascimento válida.')
+      }
+      if (!Number.isInteger(input.age) || input.age < 1 || input.age > 120) {
+        throw new DataError('Informe uma idade válida.')
+      }
+      if (input.password !== undefined && input.password.length < 6) {
+        throw new DataError('A senha precisa ter pelo menos 6 caracteres.')
+      }
+
+      const state = read()
+      const user = currentUser(state)
+      if (!user) throw new DataError('Sessão expirada. Confirme sua conta novamente.')
+
+      if (input.email) {
+        const normalized = normalizeEmailInput(input.email)
+        const emailErr = validatePermanentEmail(normalized)
+        if (emailErr) throw new DataError(emailErr)
+        const existing = findByEmail(state, normalized)
+        if (existing && existing.id !== user.id) {
+          throw new DataError('Esse e-mail já está vinculado a outra conta.')
+        }
+        user.email = normalized
+        if (isDesignatedAdminEmail(normalized)) user.isAdmin = true
+      }
+
+      user.name = cleanName
+      user.birthDate = input.birthDate
+      user.age = input.age
+      user.profileCompleted = true
+      if (input.password) {
+        user.hasPassword = true
+        user.passwordValue = input.password
+      }
+
+      write(state)
+      emitAuth(user)
+    },
+
     async getProfile(userId: string): Promise<Profile> {
       const user = read().users[userId]
       return {
         isAdmin: Boolean(user?.isAdmin || isDesignatedAdminEmail(user?.email)),
         hasPassword: Boolean(user?.hasPassword),
+        name: user?.name ?? null,
+        birthDate: user?.birthDate ?? null,
+        age: user?.age ?? null,
+        profileCompleted: Boolean(user?.profileCompleted),
       }
     },
 

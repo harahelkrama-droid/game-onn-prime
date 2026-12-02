@@ -12,6 +12,7 @@ import {
   type OtpChannel,
 } from '../data'
 import { cn } from '../lib/cn'
+import { validatePermanentEmail } from '../lib/emailValidation'
 
 /** Garante que o redirecionamento pós-login seja uma rota interna do site. */
 export function safeNext(value: string | null): string {
@@ -45,11 +46,9 @@ export default function LoginPage() {
   // trava o redirecionamento enquanto o código de 6 dígitos está sendo verificado / senha criada
   const suppressAutoRedirectRef = useRef(false)
 
-  // campos OTP
+  // campos OTP (sem caixinha/checkbox de vincular admin!)
   const [otpEmail, setOtpEmail] = useState('')
   const [otpPhone, setOtpPhone] = useState('')
-  const [bindAdminEmail, setBindAdminEmail] = useState(DESIGNATED_ADMIN_EMAIL)
-  const [wantAdminPhoneBind, setWantAdminPhoneBind] = useState(false)
   const [sentTarget, setSentTarget] = useState('')
   const [demoCode, setDemoCode] = useState<string | null>(null)
   const [otpCode, setOtpCode] = useState('')
@@ -74,18 +73,24 @@ export default function LoginPage() {
     }
   }, [user, otpStep, next, navigate])
 
-  const isAdminTyped =
-    channel === 'email' ? isDesignatedAdminEmail(otpEmail) : wantAdminPhoneBind
+  const isAdminTyped = channel === 'email' && isDesignatedAdminEmail(otpEmail)
 
   const handleSendOtp = async (event: FormEvent) => {
     event.preventDefault()
     setError(null)
+
+    if (channel === 'email') {
+      const emailErr = validatePermanentEmail(normalizeEmailInput(otpEmail))
+      if (emailErr) {
+        setError(emailErr)
+        return
+      }
+    }
+
     setLoading(true)
     try {
       const target = channel === 'email' ? otpEmail : otpPhone
-      const emailToBind =
-        channel === 'phone' && wantAdminPhoneBind ? bindAdminEmail : undefined
-      const result = await sendOtpCode(channel, target, { emailToBind })
+      const result = await sendOtpCode(channel, target)
       setSentTarget(result.target)
       setDemoCode(result.demoCode ?? null)
       setOtpCode('')
@@ -93,7 +98,7 @@ export default function LoginPage() {
       toast(
         channel === 'email'
           ? `Código de 6 dígitos enviado para ${result.target}!`
-          : `Código SMS de 6 dígitos enviado para ${result.target}!`,
+          : `SMS de 6 dígitos enviado para ${result.target}!`,
         'success',
       )
     } catch (e) {
@@ -109,16 +114,16 @@ export default function LoginPage() {
     setLoading(true)
     suppressAutoRedirectRef.current = true
     try {
-      const emailToBind =
-        channel === 'phone' && wantAdminPhoneBind ? bindAdminEmail : undefined
-      await verifyOtpCode(channel, sentTarget, otpCode, { emailToBind })
+      const verifyResult = await verifyOtpCode(channel, sentTarget, otpCode)
 
-      const initialEmail =
-        channel === 'email'
-          ? normalizeEmailInput(sentTarget)
-          : emailToBind
-            ? normalizeEmailInput(emailToBind)
-            : ''
+      if (!verifyResult.needsPasswordSetup) {
+        suppressAutoRedirectRef.current = false
+        toast('Bem-vindo de volta!', 'success')
+        navigate(next, { replace: true })
+        return
+      }
+
+      const initialEmail = channel === 'email' ? normalizeEmailInput(sentTarget) : ''
       setEmailForPassword(initialEmail)
       setOtpStep('create-password')
       toast('Código confirmado! Agora crie sua senha de acesso.', 'success')
@@ -144,9 +149,12 @@ export default function LoginPage() {
     }
 
     const needEmail = channel === 'phone' && !user?.email
-    if (needEmail && !emailForPassword.trim().includes('@')) {
-      setError('Informe seu e-mail para poder entrar com e-mail e senha depois.')
-      return
+    if (needEmail) {
+      const emailErr = validatePermanentEmail(normalizeEmailInput(emailForPassword))
+      if (emailErr) {
+        setError(emailErr)
+        return
+      }
     }
 
     setLoading(true)
@@ -211,10 +219,10 @@ export default function LoginPage() {
         ) : null}
 
         <form onSubmit={(event) => void handleCreatePasswordAfterOtp(event)} className="space-y-4">
-          {channel === 'phone' ? (
+          {channel === 'phone' && !user?.email ? (
             <div>
               <label htmlFor="otp-bind-email" className={LABEL_CLASS}>
-                Seu e-mail (para entrar com e-mail/senha depois)
+                Seu e-mail pessoal (para entrar com e-mail e senha depois)
               </label>
               <input
                 id="otp-bind-email"
@@ -222,13 +230,14 @@ export default function LoginPage() {
                 value={emailForPassword}
                 onChange={(event) => setEmailForPassword(event.target.value)}
                 required
-                placeholder="harahellima@gmail.com"
+                placeholder="voce@gmail.com"
                 className={INPUT_CLASS}
               />
             </div>
           ) : (
             <div className="rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-300 ring-1 ring-white/8">
-              E-mail verificado: <strong className="text-white">{emailForPassword}</strong>
+              E-mail verificado:{' '}
+              <strong className="text-white">{emailForPassword || user?.email}</strong>
             </div>
           )}
 
@@ -286,7 +295,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Entrar"
-      subtitle="Escolha entrar recebendo um código de 6 dígitos (e-mail ou telefone) ou usando e-mail e senha."
+      subtitle="Escolha entrar recebendo um código de 6 dígitos (e-mail ou SMS) ou usando e-mail e senha."
       footer={
         <>
           Ainda não tem conta?{' '}
@@ -294,7 +303,7 @@ export default function LoginPage() {
             to={`/cadastro${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`}
             className="font-semibold text-lilac-300 hover:text-lilac-200"
           >
-            Criar conta com senha
+            Criar conta
           </Link>
         </>
       }
@@ -397,53 +406,26 @@ export default function LoginPage() {
                   onChange={(event) => setOtpEmail(event.target.value)}
                   autoComplete="email"
                   required
-                  placeholder="Ex.: harahellima@gmail.com"
+                  placeholder="voce@gmail.com"
                   className={INPUT_CLASS}
                 />
               </div>
             ) : (
-              <div className="space-y-3">
-                <div>
-                  <label htmlFor="otp-phone" className={LABEL_CLASS}>
-                    Seu telefone com DDD
-                  </label>
-                  <input
-                    id="otp-phone"
-                    type="tel"
-                    inputMode="tel"
-                    value={otpPhone}
-                    onChange={(event) => setOtpPhone(event.target.value)}
-                    autoComplete="tel"
-                    required
-                    placeholder="(41) 99999-9999"
-                    className={INPUT_CLASS}
-                  />
-                </div>
-
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={wantAdminPhoneBind}
-                    onChange={(event) => setWantAdminPhoneBind(event.target.checked)}
-                    className="rounded border-white/20 bg-night-950 text-lilac-500"
-                  />
-                  Vincular ao e-mail do administrador ({DESIGNATED_ADMIN_EMAIL})
+              <div>
+                <label htmlFor="otp-phone" className={LABEL_CLASS}>
+                  Seu celular com DDD
                 </label>
-
-                {wantAdminPhoneBind ? (
-                  <div>
-                    <label htmlFor="admin-bind-email" className={LABEL_CLASS}>
-                      E-mail da conta
-                    </label>
-                    <input
-                      id="admin-bind-email"
-                      type="text"
-                      value={bindAdminEmail}
-                      onChange={(event) => setBindAdminEmail(event.target.value)}
-                      className={INPUT_CLASS}
-                    />
-                  </div>
-                ) : null}
+                <input
+                  id="otp-phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={otpPhone}
+                  onChange={(event) => setOtpPhone(event.target.value)}
+                  autoComplete="tel"
+                  required
+                  placeholder="(41) 99999-9999"
+                  className={INPUT_CLASS}
+                />
               </div>
             )}
 
@@ -457,8 +439,8 @@ export default function LoginPage() {
               </div>
             ) : (
               <p className="text-xs text-zinc-500">
-                Você receberá um código de 6 dígitos e, depois de confirmar, poderá definir uma
-                senha para também entrar com e-mail e senha.
+                Enviaremos um código de 6 dígitos por {channel === 'email' ? 'e-mail' : 'SMS'} para
+                confirmar seu acesso.
               </p>
             )}
 
@@ -488,7 +470,7 @@ export default function LoginPage() {
                 data-testid="demo-otp-banner"
                 className="rounded-xl border border-gold-400/35 bg-gold-400/12 px-3.5 py-3 text-xs text-gold-200"
               >
-                Modo demonstração — seu código de 6 dígitos é:{' '}
+                Modo demonstração (sem Supabase conectado) — código simulado:{' '}
                 <strong className="font-mono text-base tracking-widest text-gold-100">
                   {demoCode}
                 </strong>
@@ -512,7 +494,7 @@ export default function LoginPage() {
                 placeholder="000000"
                 className={cn(
                   INPUT_CLASS,
-                  'text-center font-mono text-xl tracking-[0.4em] font-bold',
+                  'text-center font-mono text-xl font-bold tracking-[0.4em]',
                 )}
               />
             </div>
@@ -572,7 +554,7 @@ export default function LoginPage() {
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="email"
               required
-              placeholder="voce@exemplo.com"
+              placeholder="voce@gmail.com"
               className={INPUT_CLASS}
             />
           </div>
