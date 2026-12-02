@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#06060b" />
+    <meta
+      name="description"
+      content="Meu Diário de Animes — a lista de animes que eu assisti, com nota de 0 a 10, média da galera e pedidos do próximo vídeo."
+    />
+    <title>Meu Diário de Animes</title>
+    <script>
+      // Restaura a rota original quando a hospedagem estática passou pelo 404.html
+      // (ex.: GitHub Pages). Precisa rodar antes do site iniciar.
+      ;(function () {
+        var l = window.location
+        var params = new URLSearchParams(l.search)
+        var p = params.get('p')
+        if (!p) return
+        params.delete('p')
+        var query = params.toString()
+        var base = l.pathname.replace(/index\.html$/, '')
+        var route = p.replace(/^\//, '').replace(/~and~/g, '&')
+        window.history.replaceState(null, '', base + route + (query ? '?' + query : '') + l.hash)
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

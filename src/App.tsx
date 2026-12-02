@@ -63,9 +63,26 @@ export function AppProviders({ children, client = defaultData }: AppProvidersPro
   )
 }
 
+function detectRouterBasename(): string {
+  const configured = import.meta.env.BASE_URL
+  if (configured && configured !== '/' && configured !== './') {
+    return configured.replace(/\/$/, '')
+  }
+  if (typeof window !== 'undefined') {
+    const seg = window.location.pathname.split('/').filter(Boolean)[0]
+    if (
+      (window.location.hostname.endsWith('.github.io') && seg) ||
+      seg === 'my-List-Animes'
+    ) {
+      return `/${seg}`
+    }
+  }
+  return '/'
+}
+
 export default function App() {
   return (
-    <BrowserRouter basename={import.meta.env.BASE_URL}>
+    <BrowserRouter basename={detectRouterBasename()}>
       <AppProviders>
         <AppRoutes />
       </AppProviders>

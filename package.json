@@ -6,7 +6,7 @@
   "description": "Meu Diário de Animes — liste, avalie de 0 a 10 e peça o próximo vídeo. React + Tailwind + Supabase + API Jikan.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/sync-pages.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

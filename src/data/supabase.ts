@@ -61,7 +61,16 @@ export const supabase = created.client
 
 /** URL absoluta para onde o Supabase devolve o usuário depois do login social */
 export function authRedirectUrl(path: string): string {
-  const base = import.meta.env.BASE_URL || '/'
+  const rawBase = import.meta.env.BASE_URL || '/'
+  let base = rawBase === './' ? '/' : rawBase
+  if (
+    base === '/' &&
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.github.io')
+  ) {
+    const firstSegment = window.location.pathname.split('/').filter(Boolean)[0]
+    if (firstSegment) base = `/${firstSegment}/`
+  }
   const normalized = base.endsWith('/') ? base : `${base}/`
   return `${window.location.origin}${normalized}${path}`
 }

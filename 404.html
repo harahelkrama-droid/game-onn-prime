@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>Meu Diário de Animes</title>
+    <meta name="robots" content="noindex" />
+  </head>
+  <body>
+    <script>
+      // Hospedagens estáticas (ex.: GitHub Pages) devolvem este arquivo para
+      // rotas como /animes/123 ou /my-List-Animes/animes/123.
+      (function () {
+        var l = window.location
+        var base = '/'
+        if (l.hostname.slice(-10) === '.github.io' || l.pathname.indexOf('/my-List-Animes/') === 0) {
+          var seg = l.pathname.split('/').filter(Boolean)[0]
+          if (seg) base = '/' + seg + '/'
+        }
+        var route =
+          l.pathname.indexOf(base) === 0
+            ? l.pathname.slice(base.length)
+            : l.pathname.replace(/^\//, '')
+        var target =
+          base +
+          '?p=/' +
+          route.replace(/&/g, '~and~') +
+          (l.search ? '&' + l.search.slice(1) : '') +
+          l.hash
+        l.replace(l.protocol + '//' + l.host + target)
+      })()
+    </script>
+  </body>
+</html>
