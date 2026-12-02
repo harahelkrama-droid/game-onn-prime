@@ -18,6 +18,7 @@ import {
 import {
   isAbortError,
   jikanToAnimeInput,
+  pickCardCoverUrl,
   pickCoverUrl,
   searchAnime,
   type JikanAnime,
@@ -65,11 +66,13 @@ function ResultCard({
   item,
   selected,
   inList,
+  priority = false,
   onSelect,
 }: {
   item: JikanAnime
   selected: boolean
   inList: boolean
+  priority?: boolean
   onSelect: () => void
 }) {
   return (
@@ -81,8 +84,9 @@ function ResultCard({
     >
       <div className="relative aspect-[2/3] overflow-hidden bg-night-800">
         <CoverImage
-          src={pickCoverUrl(item.images)}
+          src={pickCardCoverUrl(item.images)}
           alt={`Capa de ${item.title ?? 'anime'}`}
+          priority={priority}
           className="h-full w-full object-cover"
         />
         {inList ? (
@@ -226,6 +230,7 @@ function PreviewDialog({
           <CoverImage
             src={pickCoverUrl(item.images)}
             alt={`Capa de ${item.title ?? 'anime'}`}
+            priority
             className="mx-auto aspect-[2/3] w-36 rounded-xl object-cover ring-1 ring-white/12 sm:mx-0 sm:w-full"
           />
 
@@ -325,6 +330,7 @@ export function AddAnimeTab() {
   const [saving, setSaving] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  const lastSearchedRef = useRef('')
 
   useEffect(() => {
     return () => {
@@ -332,65 +338,85 @@ export function AddAnimeTab() {
     }
   }, [])
 
-  const runSearch = useCallback(async (terms: string[]) => {
-    abortRef.current?.abort()
-    const controller = new AbortController()
-    abortRef.current = controller
-    const { signal } = controller
+  const runSearch = useCallback(
+    async (terms: string[], opts: { autoOpenSingle?: boolean } = { autoOpenSingle: true }) => {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+      const { signal } = controller
 
-    const unique = [...new Set(terms.map((term) => term.trim()).filter(Boolean))]
-    if (unique.length === 0) return
+      const unique = [...new Set(terms.map((term) => term.trim()).filter(Boolean))]
+      if (unique.length === 0) return
 
-    setSelected(null)
-    setState({ status: 'loading', query: unique[0] })
+      lastSearchedRef.current = unique[0].toLowerCase()
+      setSelected(null)
+      setState({ status: 'loading', query: unique[0] })
 
-    for (const term of unique) {
-      try {
-        const page = await searchAnime(term, 1, signal)
-        if (signal.aborted) return
+      for (const term of unique) {
+        try {
+          const page = await searchAnime(term, 1, signal)
+          if (signal.aborted) return
 
-        if (page.items.length > 0) {
-          const exact = hasExactTitle(page.items, term)
+          if (page.items.length > 0) {
+            const exact = hasExactTitle(page.items, term)
+            setState({
+              status: 'results',
+              query: term,
+              items: page.items,
+              exact,
+              suggestions: exact ? [] : getSuggestions(term),
+              page: 1,
+              hasNext: page.hasNextPage,
+            })
+            if (opts.autoOpenSingle && page.items.length === 1) {
+              setSelected(page.items[0])
+            }
+            return
+          }
+        } catch (error) {
+          if (isAbortError(error)) return
           setState({
-            status: 'results',
+            status: 'error',
             query: term,
-            items: page.items,
-            exact,
-            suggestions: exact ? [] : getSuggestions(term),
-            page: 1,
-            hasNext: page.hasNextPage,
+            message: error instanceof Error ? error.message : 'Não foi possível buscar o anime.',
           })
-          // com um único resultado não há o que escolher: já abre a confirmação
-          if (page.items.length === 1) setSelected(page.items[0])
           return
         }
-      } catch (error) {
-        if (isAbortError(error)) return
-        setState({
-          status: 'error',
-          query: term,
-          message: error instanceof Error ? error.message : 'Não foi possível buscar o anime.',
-        })
-        return
       }
-    }
 
-    // nenhum termo devolveu resultado: tenta recortes e mostra sugestões
-    const query = unique[0]
-    const similar: JikanAnime[] = []
-    for (const fallback of fallbackQueries(query)) {
-      try {
-        const page = await searchAnime(fallback, 1, signal)
-        if (signal.aborted) return
-        similar.push(...page.items)
-      } catch {
-        // uma tentativa extra que falhar não impede o resto
+      // nenhum termo devolveu resultado: tenta recortes e mostra sugestões
+      const query = unique[0]
+      const similar: JikanAnime[] = []
+      for (const fallback of fallbackQueries(query)) {
+        try {
+          const page = await searchAnime(fallback, 1, signal)
+          if (signal.aborted) return
+          similar.push(...page.items)
+        } catch {
+          // uma tentativa extra que falhar não impede o resto
+        }
       }
-    }
-    if (signal.aborted) return
+      if (signal.aborted) return
 
-    setState({ status: 'empty', query, suggestions: getSuggestions(query), similar })
-  }, [])
+      setState({ status: 'empty', query, suggestions: getSuggestions(query), similar })
+    },
+    [],
+  )
+
+  // Busca antecipada automática enquanto digita (debounce 380ms) para já aparecer pronto!
+  useEffect(() => {
+    const trimmed = input.trim()
+    if (trimmed.length < 3) return
+    if (trimmed.toLowerCase() === lastSearchedRef.current) return
+
+    const timer = window.setTimeout(() => {
+      void runSearch([trimmed], { autoOpenSingle: false })
+    }, 380)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [input, runSearch])
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -586,10 +612,11 @@ export function AddAnimeTab() {
           </div>
 
           <ul className={GRID}>
-            {state.items.map((item) => (
+            {state.items.map((item, idx) => (
               <ResultCard
                 key={item.mal_id}
                 item={item}
+                priority={idx < 6}
                 selected={selected?.mal_id === item.mal_id}
                 inList={byMalId.has(item.mal_id)}
                 onSelect={() => setSelected(item)}

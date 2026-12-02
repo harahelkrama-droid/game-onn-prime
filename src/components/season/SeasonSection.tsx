@@ -15,7 +15,7 @@ import {
 import {
   getSeasonAnime,
   jikanToAnimeInput,
-  pickCoverUrl,
+  pickCardCoverUrl,
   type JikanAnime,
   type SeasonFilter,
 } from '../../lib/jikan'
@@ -178,7 +178,7 @@ export function SeasonSection() {
       ) : (
         <>
           <ul className={GRID}>
-            {items.map((item) => {
+            {items.map((item, idx) => {
               const inList = byMalId.get(item.mal_id)
               const info = [typeLabel(item.type), episodesLabel(item.episodes)]
                 .filter(Boolean)
@@ -191,8 +191,9 @@ export function SeasonSection() {
                 >
                   <div className="relative aspect-[2/3] overflow-hidden bg-night-800">
                     <CoverImage
-                      src={pickCoverUrl(item.images)}
+                      src={pickCardCoverUrl(item.images)}
                       alt={`Capa de ${item.title ?? 'anime'}`}
+                      priority={idx < 6}
                       className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                     />
                     {inList ? (

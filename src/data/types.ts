@@ -143,13 +143,28 @@ export interface AuthUser {
   email: string
   phone?: string | null
   name: string
+  birthDate?: string | null
+  age?: number | null
   avatarUrl: string | null
   hasPassword?: boolean
+  profileCompleted?: boolean
 }
 
 export interface Profile {
   isAdmin: boolean
   hasPassword?: boolean
+  name?: string | null
+  birthDate?: string | null
+  age?: number | null
+  profileCompleted?: boolean
+}
+
+export interface CompleteProfileInput {
+  name: string
+  birthDate: string
+  age: number
+  email?: string
+  password?: string
 }
 
 export class DataError extends Error {
@@ -192,6 +207,8 @@ export interface DataClient {
   resetPassword(email: string): Promise<void>
   /** Define/atualiza a senha (e opcionalmente vincula o e-mail se entrou por telefone) */
   updatePassword(password: string, options?: { email?: string }): Promise<void>
+  /** Salva nome, data de nascimento, idade (e opcionalmente senha/e-mail) após confirmar a conta */
+  completeRegistrationProfile(input: CompleteProfileInput): Promise<void>
   getProfile(userId: string): Promise<Profile>
   hasAnyAdmin(): Promise<boolean>
 

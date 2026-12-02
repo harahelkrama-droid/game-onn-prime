@@ -18,7 +18,7 @@ function renderApp(initialPath: string, client: DataClient) {
   )
 }
 
-describe('Admin OTP sem senha + criação de senha, Comentários e Lista compartilhável', () => {
+describe('Fluxo de cadastro em etapas (e-mail sem temporário → método E-mail/SMS → nome, nascimento e idade), Login OTP sem caixinha e Social', () => {
   beforeEach(() => {
     vi.spyOn(jikanModule, 'getSeasonAnime').mockResolvedValue({
       items: [APOTHECARY, SOLO_LEVELING],
@@ -34,39 +34,95 @@ describe('Admin OTP sem senha + criação de senha, Comentários e Lista compart
     })
   })
 
-  it('libera perfil de admin para harahellima@gmail via código de 6 dígitos (sem pedir senha), pede nova senha e depois permite login com e-mail/senha', async () => {
+  it('no cadastro pede apenas o e-mail (bloqueando e-mails temporários), pede um dos dois métodos (SMS ou E-mail) e finaliza com nome, data de nascimento e idade', async () => {
+    const client = createLocalData({ storage: null, fixedOtpCode: '778899' })
+    renderApp('/cadastro?next=%2Fadmin', client)
+    const user = userEvent.setup()
+
+    // Etapa 1: só pede o e-mail pessoal
+    const emailInput = await screen.findByLabelText(/Seu e-mail pessoal/i)
+    expect(screen.queryByLabelText(/Seu nome/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    // Tenta usar e-mail temporário -> deve bloquear
+    await user.type(emailInput, 'teste@yopmail.com')
+    await user.click(screen.getByRole('button', { name: 'Continuar' }))
+    expect(
+      await screen.findByText(/E-mails temporários ou descartáveis não são permitidos/i),
+    ).toBeInTheDocument()
+
+    // Corrige para o e-mail real do admin
+    await user.clear(emailInput)
+    await user.type(emailInput, 'harahellima@gmail.com')
+    await user.click(screen.getByRole('button', { name: 'Continuar' }))
+
+    // Etapa 2: escolher um dos dois métodos (E-mail ou SMS) — sem nenhuma caixinha extra!
+    expect(await screen.findByRole('heading', { name: /Confirme sua conta/i })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Código por SMS/i }))
+    await user.type(
+      screen.getByLabelText(/Seu celular com DDD para receber o SMS/i),
+      '41999998888',
+    )
+    await user.click(screen.getByRole('button', { name: /Enviar código por SMS/i }))
+
+    // Etapa 3: confirma código de 6 dígitos
+    await user.type(await screen.findByLabelText(/Código de confirmação/i), '778899')
+    await user.click(screen.getByRole('button', { name: /Confirmar conta/i }))
+
+    // Etapa 4: pede Nome, Data de nascimento, Idade e senha
+    expect(await screen.findByRole('heading', { name: /Complete seu perfil/i })).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/Seu nome/i), 'Harahel Lima')
+    const birthInput = screen.getByLabelText(/Data de nascimento/i)
+    await user.type(birthInput, '2000-05-15')
+
+    // Idade já foi preenchida automaticamente pela data de nascimento (2026 - 2000 = 26)
+    const ageInput = screen.getByLabelText(/Idade/i) as HTMLInputElement
+    expect(Number(ageInput.value)).toBeGreaterThanOrEqual(25)
+
+    await user.type(screen.getByLabelText(/Crie sua senha/i), 'minhaSenhaForte')
+    await user.type(screen.getByLabelText(/Confirme sua senha/i), 'minhaSenhaForte')
+    await user.click(screen.getByRole('button', { name: /Concluir cadastro/i }))
+
+    // Entra direto no painel do Admin já com nome, nascimento e idade salvos
+    expect(await screen.findByRole('heading', { name: /Painel do admin/i })).toBeInTheDocument()
+    const logged = await client.getSession()
+    expect(logged?.name).toBe('Harahel Lima')
+    expect(logged?.birthDate).toBe('2000-05-15')
+    expect(logged?.age).toBe(Number(ageInput.value))
+    expect(logged?.profileCompleted).toBe(true)
+  })
+
+  it('no login permite entrar com harahellima@gmail via código de 6 dígitos sem senha e sem nenhuma caixinha checkbox', async () => {
     const client = createLocalData({ storage: null, fixedOtpCode: '654321' })
-    // garante que já existe outro usuário antes (para provar que admin vem do email harahellima@gmail e não de ser o 1º usuário)
-    await client.signUp('outro@exemplo.com', '123456', 'Outro')
+    await client.signUp('outro@gmail.com', '123456', 'Outro')
     await client.signOut()
 
     const view = renderApp('/entrar?next=%2Fadmin', client)
     const user = userEvent.setup()
 
-    // Escolhe receber código por e-mail e digita "harahellima@gmail" (sem .com e sem senha)
+    // Garante que aquela caixinha (checkbox) não existe nem na aba Telefone nem na aba E-mail
+    await user.click(await screen.findByRole('button', { name: /Telefone \(SMS\)/i }))
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^E-mail$/i }))
     const emailInput = await screen.findByLabelText(/Seu e-mail \(sem precisar de senha\)/i)
     await user.type(emailInput, 'harahellima@gmail')
     expect(screen.getByText(/E-mail do dono reconhecido!/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Enviar código de 6 dígitos/i }))
 
-    // Digita os 6 dígitos
     const codeInput = await screen.findByLabelText(/Código de 6 dígitos/i)
     await user.type(codeInput, '654321')
     await user.click(screen.getByRole('button', { name: /Verificar código/i }))
 
-    // Pede para criar senha nova
     expect(await screen.findByRole('heading', { name: /Crie sua senha nova/i })).toBeInTheDocument()
-    expect(screen.getByText(/Perfil de Administrador liberado!/i)).toBeInTheDocument()
-
     await user.type(screen.getByLabelText(/^Nova senha/i), 'minhasenha99')
     await user.type(screen.getByLabelText(/Confirme a nova senha/i), 'minhasenha99')
     await user.click(screen.getByRole('button', { name: /Salvar senha e acessar/i }))
 
-    // Cai direto no /admin liberado
     expect(await screen.findByRole('heading', { name: /Painel do admin/i })).toBeInTheDocument()
 
-    // Faz logout e entra usando E-mail e senha recém-criada
     await client.signOut()
     view.unmount()
 
@@ -79,27 +135,6 @@ describe('Admin OTP sem senha + criação de senha, Comentários e Lista compart
     expect(await screen.findByRole('heading', { name: /Painel do admin/i })).toBeInTheDocument()
   })
 
-  it('também permite escolher o método Telefone (SMS) com código de 6 dígitos e criar senha vinculada ao admin', async () => {
-    const client = createLocalData({ storage: null, fixedOtpCode: '112233' })
-    renderApp('/entrar?next=%2Fadmin', client)
-    const user = userEvent.setup()
-
-    await user.click(await screen.findByRole('button', { name: /Telefone \(SMS\)/i }))
-    await user.type(screen.getByLabelText(/Seu telefone com DDD/i), '41999998888')
-    await user.click(screen.getByRole('checkbox', { name: /Vincular ao e-mail do administrador/i }))
-    await user.click(screen.getByRole('button', { name: /Enviar código de 6 dígitos/i }))
-
-    await user.type(await screen.findByLabelText(/Código de 6 dígitos/i), '112233')
-    await user.click(screen.getByRole('button', { name: /Verificar código/i }))
-
-    expect(await screen.findByRole('heading', { name: /Crie sua senha nova/i })).toBeInTheDocument()
-    await user.type(screen.getByLabelText(/^Nova senha/i), 'senhaSms123')
-    await user.type(screen.getByLabelText(/Confirme a nova senha/i), 'senhaSms123')
-    await user.click(screen.getByRole('button', { name: /Salvar senha e acessar/i }))
-
-    expect(await screen.findByRole('heading', { name: /Painel do admin/i })).toBeInTheDocument()
-  })
-
   it('permite comentar nos animes e compartilhar a lista pública de animes que já viu nas redes sociais', async () => {
     const client = createLocalData({ storage: null })
     await client.signUp('harahellima@gmail.com', '123456', 'Harahel')
@@ -107,8 +142,7 @@ describe('Admin OTP sem senha + criação de senha, Comentários e Lista compart
     const anime = await client.addAnime(jikanModule.jikanToAnimeInput(FRIEREN_S1), 9.8, admin!.id)
     await client.signOut()
 
-    // Usuário leitor entra, comenta e marca como "Já assisti"
-    await client.signUp('colega@exemplo.com', '123456', 'Lucas')
+    await client.signUp('colega@gmail.com', '123456', 'Lucas')
     const lucas = await client.getSession()
 
     const view = renderApp(`/animes/${anime.id}`, client)
@@ -123,7 +157,6 @@ describe('Admin OTP sem senha + criação de senha, Comentários e Lista compart
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Lucas' })).toBeInTheDocument()
 
-    // Marca que já assistiu
     await user.click(screen.getByRole('button', { name: /Marcar como já assisti/i }))
     expect(
       await screen.findByRole('button', { name: /Já marquei como assistido/i }),
@@ -131,7 +164,6 @@ describe('Admin OTP sem senha + criação de senha, Comentários e Lista compart
 
     view.unmount()
 
-    // Qualquer colega sem login abre o link público /lista/:userId e vê a lista + botões de redes sociais
     await client.signOut()
     renderApp(`/lista/${lucas!.id}`, client)
 

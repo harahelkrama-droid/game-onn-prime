@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
+import { validatePermanentEmail } from '../lib/emailValidation'
 import {
   DataError,
   isDesignatedAdminEmail,
@@ -9,6 +10,7 @@ import {
   type AnimeInput,
   type AnimeStats,
   type AuthUser,
+  type CompleteProfileInput,
   type DataClient,
   type OtpChannel,
   type OtpSendResult,
@@ -191,6 +193,14 @@ function mapUser(user: User): AuthUser {
     const value = meta[key]
     return typeof value === 'string' && value.trim() ? value.trim() : null
   }
+  const rawAge = meta.age
+  const parsedAge =
+    typeof rawAge === 'number'
+      ? rawAge
+      : typeof rawAge === 'string' && /^\d+$/.test(rawAge)
+        ? Number(rawAge)
+        : null
+
   return {
     id: user.id,
     email: user.email ?? pick('bound_email') ?? '',
@@ -200,8 +210,11 @@ function mapUser(user: User): AuthUser {
       pick('name') ??
       user.email?.split('@')[0] ??
       (user.phone ? `Usuário ${user.phone.slice(-4)}` : 'Usuário'),
+    birthDate: pick('birth_date'),
+    age: parsedAge,
     avatarUrl: pick('avatar_url') ?? pick('picture'),
     hasPassword: Boolean(meta.has_password),
+    profileCompleted: Boolean(meta.profile_completed),
   }
 }
 
@@ -289,6 +302,9 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
 
     async signUp(email, password, name): Promise<SignUpResult> {
       const normalized = normalizeEmailInput(email)
+      const emailErr = validatePermanentEmail(normalized)
+      if (emailErr) throw new DataError(emailErr)
+
       const { data, error } = await auth.signUp({
         email: normalized,
         password,
@@ -317,9 +333,9 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
     async sendOtpCode(channel: OtpChannel, rawTarget: string, otpOptions): Promise<OtpSendResult> {
       if (channel === 'email') {
         const target = normalizeEmailInput(rawTarget)
-        if (!target || !target.includes('@')) {
-          throw new DataError('Digite um e-mail válido.')
-        }
+        const emailErr = validatePermanentEmail(target)
+        if (emailErr) throw new DataError(emailErr)
+
         const { error } = await auth.signInWithOtp({
           email: target,
           options: { shouldCreateUser: true },
@@ -335,10 +351,15 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
       const boundEmail = otpOptions?.emailToBind
         ? normalizeEmailInput(otpOptions.emailToBind)
         : undefined
+      if (boundEmail) {
+        const boundErr = validatePermanentEmail(boundEmail)
+        if (boundErr) throw new DataError(boundErr)
+      }
       const { error } = await auth.signInWithOtp({
         phone: target,
         options: {
           shouldCreateUser: true,
+          channel: 'sms',
           data: boundEmail ? { bound_email: boundEmail } : undefined,
         },
       })
@@ -389,10 +410,17 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
 
     async updatePassword(password, pwOptions) {
       const normalizedEmail = pwOptions?.email ? normalizeEmailInput(pwOptions.email) : undefined
+      if (normalizedEmail) {
+        const emailErr = validatePermanentEmail(normalizedEmail)
+        if (emailErr) throw new DataError(emailErr)
+      }
       const { data, error } = await auth.updateUser({
         password,
         ...(normalizedEmail ? { email: normalizedEmail } : {}),
-        data: { has_password: true },
+        data: {
+          has_password: true,
+          ...(normalizedEmail ? { bound_email: normalizedEmail } : {}),
+        },
       })
       if (error) throw new DataError(translateAuthError(error.message))
 
@@ -407,16 +435,75 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
       }
     },
 
+    async completeRegistrationProfile(input: CompleteProfileInput) {
+      const cleanName = input.name.trim()
+      if (cleanName.length < 2) {
+        throw new DataError('Informe seu nome completo ou apelido (mínimo 2 letras).')
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)) {
+        throw new DataError('Informe uma data de nascimento válida.')
+      }
+      if (!Number.isInteger(input.age) || input.age < 1 || input.age > 120) {
+        throw new DataError('Informe uma idade válida.')
+      }
+
+      const normalizedEmail = input.email ? normalizeEmailInput(input.email) : undefined
+      if (normalizedEmail) {
+        const emailErr = validatePermanentEmail(normalizedEmail)
+        if (emailErr) throw new DataError(emailErr)
+      }
+
+      if (input.password !== undefined && input.password.length < 6) {
+        throw new DataError('A senha precisa ter pelo menos 6 caracteres.')
+      }
+
+      const { data: currentSession } = await auth.getUser()
+      const currentEmail = currentSession.user?.email?.toLowerCase() ?? ''
+      const shouldSetEmail = Boolean(normalizedEmail && normalizedEmail !== currentEmail)
+
+      const { data, error } = await auth.updateUser({
+        ...(input.password ? { password: input.password } : {}),
+        ...(shouldSetEmail && normalizedEmail ? { email: normalizedEmail } : {}),
+        data: {
+          full_name: cleanName,
+          birth_date: input.birthDate,
+          age: input.age,
+          profile_completed: true,
+          ...(input.password ? { has_password: true } : {}),
+          ...(normalizedEmail ? { bound_email: normalizedEmail } : {}),
+        },
+      })
+      if (error) throw new DataError(translateAuthError(error.message))
+
+      if (data.user) {
+        await client
+          .from('profiles')
+          .update({
+            display_name: cleanName,
+            birth_date: input.birthDate,
+            age: input.age,
+            profile_completed: true,
+            ...(input.password ? { has_password: true } : {}),
+            ...(normalizedEmail ? { email: normalizedEmail } : {}),
+          })
+          .eq('id', data.user.id)
+      }
+    },
+
     async getProfile(userId: string): Promise<Profile> {
       const { data, error } = await client
         .from('profiles')
-        .select('is_admin, email, has_password')
+        .select('is_admin, email, has_password, display_name, birth_date, age, profile_completed')
         .eq('id', userId)
         .maybeSingle()
       if (error) throwDb(error)
       return {
         isAdmin: Boolean(data?.is_admin || isDesignatedAdminEmail(data?.email)),
         hasPassword: Boolean(data?.has_password),
+        name: data?.display_name ?? null,
+        birthDate: data?.birth_date ?? null,
+        age: typeof data?.age === 'number' ? data.age : null,
+        profileCompleted: Boolean(data?.profile_completed),
       }
     },
 

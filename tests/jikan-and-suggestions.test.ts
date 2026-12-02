@@ -22,7 +22,7 @@ describe('Jikan mapping & client', () => {
     expect(input.malId).toBe(52991)
     expect(input.title).toBe('Sousou no Frieren')
     expect(input.titleEnglish).toBe("Frieren: Beyond Journey's End")
-    expect(input.coverUrl).toBe('https://cdn.myanimelist.net/images/anime/1015/138006l.jpg')
+    expect(input.coverUrl).toBe('https://cdn.myanimelist.net/images/anime/1015/138006l.webp')
     expect(input.episodes).toBe(28)
     expect(input.year).toBe(2023)
     expect(input.season).toBe('fall')

@@ -115,12 +115,24 @@ export function isAbortError(error: unknown): boolean {
 // ---------------------------------------------------------------------------
 // Conversão Jikan → formato do site
 // ---------------------------------------------------------------------------
+/** Capa grande e em WebP primeiro (carrega até 3x mais rápido) para salvar e exibir no destaque */
 export function pickCoverUrl(images: JikanImages | undefined): string | null {
   return (
-    images?.jpg?.large_image_url ||
     images?.webp?.large_image_url ||
-    images?.jpg?.image_url ||
+    images?.jpg?.large_image_url ||
     images?.webp?.image_url ||
+    images?.jpg?.image_url ||
+    null
+  )
+}
+
+/** Miniatura leve (WebP / tamanho padrão ~20–35 KB) para grades de cards carregarem na hora */
+export function pickCardCoverUrl(images: JikanImages | undefined): string | null {
+  return (
+    images?.webp?.image_url ||
+    images?.jpg?.image_url ||
+    images?.webp?.large_image_url ||
+    images?.jpg?.large_image_url ||
     null
   )
 }
@@ -222,24 +234,40 @@ export function createJikanClient(options: JikanClientOptions = {}): JikanClient
   function readCache(key: string): CacheEntry | null {
     const hit = memory.get(key)
     if (hit) return hit
-    try {
-      const raw = sessionStorage.getItem(CACHE_PREFIX + key)
-      if (!raw) return null
-      const entry = JSON.parse(raw) as CacheEntry
-      memory.set(key, entry)
-      return entry
-    } catch {
-      return null
+    const storageKey = CACHE_PREFIX + key
+    for (const store of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    ]) {
+      if (!store) continue
+      try {
+        const raw = store.getItem(storageKey)
+        if (!raw) continue
+        const entry = JSON.parse(raw) as CacheEntry
+        memory.set(key, entry)
+        return entry
+      } catch {
+        // segue para o próximo armazenamento
+      }
     }
+    return null
   }
 
   function writeCache(key: string, value: unknown, ttlMs: number): void {
     const entry: CacheEntry = { expiresAt: Date.now() + ttlMs, value }
     memory.set(key, entry)
+    const storageKey = CACHE_PREFIX + key
+    const serialized = JSON.stringify(entry)
     try {
-      sessionStorage.setItem(CACHE_PREFIX + key, JSON.stringify(entry))
+      localStorage.setItem(storageKey, serialized)
+      return
     } catch {
-      // armazenamento cheio ou indisponível: segue só com o cache em memória
+      // se localStorage estiver cheio, tenta sessionStorage
+    }
+    try {
+      sessionStorage.setItem(storageKey, serialized)
+    } catch {
+      // segue apenas em memória
     }
   }
 
@@ -283,19 +311,31 @@ export function createJikanClient(options: JikanClientOptions = {}): JikanClient
 
   async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      const timeoutCtrl = new AbortController()
+      const timer = setTimeout(() => timeoutCtrl.abort(), 8000)
+      const onOuterAbort = () => timeoutCtrl.abort()
+      signal?.addEventListener('abort', onOuterAbort, { once: true })
+
       let response: Response
       try {
-        response = await doFetch(url, { signal, headers: { Accept: 'application/json' } })
+        response = await doFetch(url, {
+          signal: timeoutCtrl.signal,
+          headers: { Accept: 'application/json' },
+        })
       } catch (error) {
-        if (isAbortError(error)) throw error
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onOuterAbort)
+        if (signal?.aborted) throw abortError()
         if (attempt >= MAX_RETRIES) {
           throw new JikanError(
             'Não foi possível conectar à API Jikan. Verifique sua conexão e tente de novo.',
           )
         }
-        await sleep(900 * (attempt + 1), signal)
+        await sleep(500 * (attempt + 1), signal)
         continue
       }
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onOuterAbort)
 
       if (response.ok) {
         return (await response.json()) as unknown
