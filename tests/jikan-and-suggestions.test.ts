@@ -13,7 +13,7 @@ import {
   similarity,
 } from '../src/lib/suggestions'
 import { topByCrowd, topByRequests } from '../src/lib/ranking'
-import type { AnimeListItem } from '../src/data'
+import { parseFirebaseSnippet, type AnimeListItem } from '../src/data'
 import { FRIEREN_S1, FRIEREN_S2, jikanResponse, jsonResponse } from './fixtures'
 
 describe('Jikan mapping & client', () => {
@@ -141,5 +141,26 @@ describe('Ranking Top 10 da galera e pedidos de vídeo', () => {
 
     const reqTop = topByRequests(items, 3)
     expect(reqTop.map((i) => i.id)).toEqual(['13', '12', '11'])
+  })
+
+  it('interpreta snippet colado direto do console do Firebase Authentication', () => {
+    const parsed = parseFirebaseSnippet(`
+      const firebaseConfig = {
+        apiKey: "AIzaSyTeste123",
+        authDomain: "meu-diario.firebaseapp.com",
+        projectId: "meu-diario",
+        storageBucket: "meu-diario.firebasestorage.app",
+        messagingSenderId: "998877",
+        appId: "1:998877:web:abc123"
+      };
+    `)
+    expect(parsed).toEqual({
+      apiKey: 'AIzaSyTeste123',
+      authDomain: 'meu-diario.firebaseapp.com',
+      projectId: 'meu-diario',
+      storageBucket: 'meu-diario.firebasestorage.app',
+      messagingSenderId: '998877',
+      appId: '1:998877:web:abc123',
+    })
   })
 })
