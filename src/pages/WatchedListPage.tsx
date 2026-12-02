@@ -14,7 +14,16 @@ import { isAbortError, pickCoverUrl, searchAnime, type JikanAnime } from '../lib
 import { getSuggestions, type Suggestion } from '../lib/suggestions'
 
 function buildShareUrl(userId: string): string {
-  const base = import.meta.env.BASE_URL || '/'
+  const rawBase = import.meta.env.BASE_URL || '/'
+  let base = rawBase === './' ? '/' : rawBase
+  if (
+    base === '/' &&
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.github.io')
+  ) {
+    const firstSegment = window.location.pathname.split('/').filter(Boolean)[0]
+    if (firstSegment) base = `/${firstSegment}/`
+  }
   const normalized = base.endsWith('/') ? base : `${base}/`
   return `${window.location.origin}${normalized}lista/${userId}`
 }
