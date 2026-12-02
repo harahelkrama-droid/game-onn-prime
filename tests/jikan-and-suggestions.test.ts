@@ -68,6 +68,61 @@ describe('Jikan mapping & client', () => {
     expect(season.items[0].title).toBe('Sousou no Frieren 2nd Season')
     expect(new URL(fetchMock.mock.calls[2][0]).pathname).toBe('/v4/seasons/now')
   })
+
+  it('usa fallback automático e rápido na AniList quando a Jikan falha ou dá timeout', async () => {
+    const fetchMock = vi
+      .fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockImplementation(async (url) => {
+        if (url.includes('api.jikan.moe')) {
+          throw new TypeError('Failed to fetch')
+        }
+        return jsonResponse({
+          data: {
+            Page: {
+              pageInfo: { currentPage: 1, hasNextPage: false, total: 1 },
+              media: [
+                {
+                  id: 154587,
+                  idMal: 52991,
+                  title: {
+                    romaji: 'Sousou no Frieren',
+                    english: "Frieren: Beyond Journey's End",
+                    native: '葬送のフリーレン',
+                  },
+                  coverImage: {
+                    extraLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg',
+                    large: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/frieren.jpg',
+                  },
+                  description: 'A maga élfica Frieren viaja após derrotar o Rei Demônio.',
+                  episodes: 28,
+                  season: 'FALL',
+                  seasonYear: 2023,
+                  format: 'TV',
+                  status: 'FINISHED',
+                  averageScore: 93,
+                  genres: ['Adventure', 'Fantasy'],
+                  studios: { nodes: [{ name: 'Madhouse' }] },
+                },
+              ],
+            },
+          },
+        })
+      })
+
+    const client = createJikanClient({
+      fetchImpl: fetchMock,
+      minIntervalMs: 0,
+      cache: false,
+      enableFallback: true,
+    })
+
+    const res = await client.searchAnime('Frieren')
+    expect(res.items).toHaveLength(1)
+    expect(res.items[0].mal_id).toBe(52991)
+    expect(res.items[0].title).toBe('Sousou no Frieren')
+    expect(res.items[0].score).toBe(9.3)
+    expect(res.items[0].episodes).toBe(28)
+  })
 })
 
 describe('Sugestões de nomes digitados errados', () => {
