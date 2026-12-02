@@ -1,11 +1,6 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 import { validatePermanentEmail } from '../lib/emailValidation'
 import {
-  getActiveFirebaseConfig,
-  sendFirebaseRealSms,
-  verifyFirebaseRealSms,
-} from './firebaseAuth'
-import {
   DataError,
   isDesignatedAdminEmail,
   normalizeEmailInput,
@@ -362,8 +357,9 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
       }
 
       // Se o Firebase Authentication estiver configurado, usa o SMS REAL do Google (sem precisar de Twilio!)
-      if (getActiveFirebaseConfig()) {
-        return sendFirebaseRealSms(target)
+      const fbMod = await import('./firebaseAuth')
+      if (fbMod.getActiveFirebaseConfig()) {
+        return fbMod.sendFirebaseRealSms(target)
       }
 
       const { error } = await auth.signInWithOtp({
@@ -389,38 +385,41 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
         throw new DataError('Digite o código completo de 6 dígitos.')
       }
 
-      if (channel === 'phone' && getActiveFirebaseConfig()) {
-        const fbUser = await verifyFirebaseRealSms(rawTarget, token)
-        const boundEmail = otpOptions?.emailToBind
-          ? normalizeEmailInput(otpOptions.emailToBind)
-          : undefined
-        // garante sessão no Supabase vinculada ao usuário confirmado no Firebase
-        const syntheticEmail =
-          boundEmail || `${fbUser.uid.slice(0, 12)}@sms-verificado.diarioanimes.app`
-        const tempSecret = `FbSms#${fbUser.uid.slice(0, 16)}`
-        const signInAttempt = await auth.signInWithPassword({
-          email: syntheticEmail,
-          password: tempSecret,
-        })
-        if (signInAttempt.error) {
-          const signUpAttempt = await auth.signUp({
+      if (channel === 'phone') {
+        const fbMod = await import('./firebaseAuth')
+        if (fbMod.getActiveFirebaseConfig()) {
+          const fbUser = await fbMod.verifyFirebaseRealSms(rawTarget, token)
+          const boundEmail = otpOptions?.emailToBind
+            ? normalizeEmailInput(otpOptions.emailToBind)
+            : undefined
+          // garante sessão no Supabase vinculada ao usuário confirmado no Firebase
+          const syntheticEmail =
+            boundEmail || `${fbUser.uid.slice(0, 12)}@sms-verificado.diarioanimes.app`
+          const tempSecret = `FbSms#${fbUser.uid.slice(0, 16)}`
+          const signInAttempt = await auth.signInWithPassword({
             email: syntheticEmail,
             password: tempSecret,
-            options: {
-              data: {
-                phone_verified_by_firebase: normalizePhoneInput(rawTarget),
-                ...(boundEmail ? { bound_email: boundEmail } : {}),
-              },
-            },
           })
-          if (signUpAttempt.error) {
-            throw new DataError(translateAuthError(signUpAttempt.error.message))
+          if (signInAttempt.error) {
+            const signUpAttempt = await auth.signUp({
+              email: syntheticEmail,
+              password: tempSecret,
+              options: {
+                data: {
+                  phone_verified_by_firebase: normalizePhoneInput(rawTarget),
+                  ...(boundEmail ? { bound_email: boundEmail } : {}),
+                },
+              },
+            })
+            if (signUpAttempt.error) {
+              throw new DataError(translateAuthError(signUpAttempt.error.message))
+            }
+            const meta = (signUpAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
+            return { needsPasswordSetup: !meta.has_password }
           }
-          const meta = (signUpAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
+          const meta = (signInAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
           return { needsPasswordSetup: !meta.has_password }
         }
-        const meta = (signInAttempt.data.user?.user_metadata ?? {}) as Record<string, unknown>
-        return { needsPasswordSetup: !meta.has_password }
       }
 
       const response =

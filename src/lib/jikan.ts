@@ -293,26 +293,28 @@ export function createJikanClient(options: JikanClientOptions = {}): JikanClient
     })
   }
 
-  /** Serializa os pedidos para respeitar o limite de 3 por segundo. */
+  /** Serializa apenas no ritmo mínimo (~180ms) sem esperar o download anterior terminar! */
   function enqueue<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    const run = queueTail.then(async () => {
+    const slot = queueTail.then(async () => {
       if (signal?.aborted) throw abortError()
       const wait = lastRequestAt + minInterval - Date.now()
       if (wait > 0) await sleep(wait, signal)
       lastRequestAt = Date.now()
-      return task()
     })
-    queueTail = run.then(
+    queueTail = slot.then(
       () => undefined,
       () => undefined,
     )
-    return run
+    return slot.then(() => {
+      if (signal?.aborted) throw abortError()
+      return task()
+    })
   }
 
   async function fetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       const timeoutCtrl = new AbortController()
-      const timer = setTimeout(() => timeoutCtrl.abort(), 8000)
+      const timer = setTimeout(() => timeoutCtrl.abort(), 5000)
       const onOuterAbort = () => timeoutCtrl.abort()
       signal?.addEventListener('abort', onOuterAbort, { once: true })
 

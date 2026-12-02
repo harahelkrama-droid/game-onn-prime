@@ -1,17 +1,28 @@
 import { uid } from '../lib/cn'
 import { validatePermanentEmail } from '../lib/emailValidation'
 import { jikanToAnimeInput, searchAnime, type JikanAnime } from '../lib/jikan'
-import {
-  firebaseCreateEmailPassword,
-  firebaseLogout,
-  firebaseSendPasswordReset,
-  firebaseSignInEmailPassword,
-  firebaseSignInGoogle,
-  firebaseSyncUserCredentials,
-  getActiveFirebaseConfig,
-  sendFirebaseRealSms,
-  verifyFirebaseRealSms,
-} from './firebaseAuth'
+let firebaseModulePromise: Promise<typeof import('./firebaseAuth')> | null = null
+function loadFirebaseModule() {
+  if (!firebaseModulePromise) {
+    firebaseModulePromise = import('./firebaseAuth')
+  }
+  return firebaseModulePromise
+}
+
+function hasAnyFirebaseConfigSync(): boolean {
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? ''
+  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() ?? ''
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() ?? ''
+  const appId = import.meta.env.VITE_FIREBASE_APP_ID?.trim() ?? ''
+  if (apiKey && authDomain && projectId && appId) return true
+  try {
+    if (typeof localStorage === 'undefined') return false
+    const raw = localStorage.getItem('diario-animes:firebase-config:v1')
+    return Boolean(raw && raw.includes('apiKey'))
+  } catch {
+    return false
+  }
+}
 import {
   DataError,
   isDesignatedAdminEmail,
@@ -156,7 +167,7 @@ const DEMO_SEEDS: ReadonlyArray<{
 
 export function createLocalData(options: LocalDataOptions = {}): DataClient {
   const storage = options.storage === undefined ? defaultStorage() : options.storage
-  const useFirebase = options.storage === undefined && getActiveFirebaseConfig() !== null
+  const useFirebase = options.storage === undefined && hasAnyFirebaseConfigSync()
   const search =
     options.search ?? (async (query: string) => (await searchAnime(query, 1)).items)
   const authListeners = new Set<AuthListener>()
@@ -278,6 +289,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       const normalized = normalizeEmailInput(email)
       if (useFirebase) {
         try {
+          const { firebaseSignInEmailPassword } = await loadFirebaseModule()
           const fbUser = await firebaseSignInEmailPassword(normalized, password)
           const state = read()
           let user = findByEmail(state, normalized) ?? state.users[fbUser.uid]
@@ -340,6 +352,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       let id = uid()
       if (useFirebase) {
+        const { firebaseCreateEmailPassword } = await loadFirebaseModule()
         const fbUser = await firebaseCreateEmailPassword(normalized, password, name.trim())
         id = fbUser.uid
       }
@@ -367,6 +380,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
     async signInWithGoogle() {
       if (useFirebase) {
+        const { firebaseSignInGoogle } = await loadFirebaseModule()
         const fbUser = await firebaseSignInGoogle()
         const state = read()
         const email = normalizeEmailInput(fbUser.email ?? '')
@@ -418,6 +432,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       // Quando o Firebase está conectado e o canal é SMS, dispara o SMS REAL do Google!
       if (useFirebase && channel === 'phone' && !options.fixedOtpCode) {
+        const { sendFirebaseRealSms } = await loadFirebaseModule()
         const real = await sendFirebaseRealSms(target)
         state.otps[`${channel}:${real.target}`] = {
           channel,
@@ -461,6 +476,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
       let firebaseUid: string | null = null
       if (useFirebase && channel === 'phone' && pending?.code === '__FIREBASE_REAL_SMS__') {
+        const { verifyFirebaseRealSms } = await loadFirebaseModule()
         const fbUser = await verifyFirebaseRealSms(target, code)
         firebaseUid = fbUser.uid
         delete state.otps[key]
@@ -505,7 +521,10 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
     },
 
     async signOut() {
-      if (useFirebase) await firebaseLogout()
+      if (useFirebase) {
+        const { firebaseLogout } = await loadFirebaseModule()
+        await firebaseLogout()
+      }
       const state = read()
       state.sessionUserId = null
       write(state)
@@ -514,6 +533,7 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
 
     async resetPassword(email) {
       if (useFirebase) {
+        const { firebaseSendPasswordReset } = await loadFirebaseModule()
         await firebaseSendPasswordReset(email)
         return
       }
@@ -548,6 +568,8 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       user.hasPassword = true
       user.passwordValue = password
       if (useFirebase) {
+        const { firebaseSyncUserCredentials, firebaseCreateEmailPassword } =
+          await loadFirebaseModule()
         await firebaseSyncUserCredentials({
           email: user.email || undefined,
           password,
@@ -605,6 +627,8 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
       }
 
       if (useFirebase) {
+        const { firebaseSyncUserCredentials, firebaseCreateEmailPassword } =
+          await loadFirebaseModule()
         await firebaseSyncUserCredentials({
           displayName: cleanName,
           email: user.email || undefined,

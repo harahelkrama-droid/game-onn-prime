@@ -18,119 +18,12 @@ import {
   type ConfirmationResult,
   type User as FirebaseUser,
 } from 'firebase/auth'
+import { getActiveFirebaseConfig } from './firebaseConfig'
 import { DataError, normalizeEmailInput, normalizePhoneInput } from './types'
 
-/**
- * Integração oficial com Firebase Authentication (Google).
- *
- * Por que Firebase para SMS + Login?
- * - Envia SMS REAL de 6 dígitos direto pelo Google (com reCAPTCHA invisível automático),
- *   sem precisar criar conta em Twilio nem comprar número!
- * - Pode ser configurado por variáveis VITE_FIREBASE_* no .env OU colando o bloco
- *   firebaseConfig direto pelo modal de configuração do site (salvo no navegador).
- */
+export { getActiveFirebaseConfig } from './firebaseConfig'
 
-export interface FirebaseWebConfig {
-  apiKey: string
-  authDomain: string
-  projectId: string
-  storageBucket?: string
-  messagingSenderId?: string
-  appId: string
-}
-
-const RUNTIME_FIREBASE_KEY = 'diario-animes:firebase-config:v1'
 const EMAIL_FOR_LINK_KEY = 'diario-animes:firebase-email-link'
-
-function readEnvFirebaseConfig(): FirebaseWebConfig | null {
-  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim() ?? ''
-  const authDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() ?? ''
-  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim() ?? ''
-  const appId = import.meta.env.VITE_FIREBASE_APP_ID?.trim() ?? ''
-  if (!apiKey || !authDomain || !projectId || !appId) return null
-  return {
-    apiKey,
-    authDomain,
-    projectId,
-    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || undefined,
-    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || undefined,
-    appId,
-  }
-}
-
-export function readRuntimeFirebaseConfig(): FirebaseWebConfig | null {
-  try {
-    if (typeof localStorage === 'undefined') return null
-    const raw = localStorage.getItem(RUNTIME_FIREBASE_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<FirebaseWebConfig>
-    if (!parsed.apiKey || !parsed.authDomain || !parsed.projectId || !parsed.appId) return null
-    return {
-      apiKey: parsed.apiKey.trim(),
-      authDomain: parsed.authDomain.trim(),
-      projectId: parsed.projectId.trim(),
-      storageBucket: parsed.storageBucket?.trim(),
-      messagingSenderId: parsed.messagingSenderId?.trim(),
-      appId: parsed.appId.trim(),
-    }
-  } catch {
-    return null
-  }
-}
-
-/**
- * Aceita tanto JSON puro quanto o trecho copiado direto da tela do Firebase
- * (`const firebaseConfig = { apiKey: "...", authDomain: "...", ... };`).
- */
-export function parseFirebaseSnippet(rawText: string): FirebaseWebConfig {
-  const extract = (field: string): string => {
-    const match = rawText.match(new RegExp(`${field}\\s*:\\s*["']([^"']+)["']`))
-    return match ? match[1].trim() : ''
-  }
-
-  let candidate: Partial<FirebaseWebConfig> = {}
-  try {
-    candidate = JSON.parse(rawText) as Partial<FirebaseWebConfig>
-  } catch {
-    candidate = {
-      apiKey: extract('apiKey'),
-      authDomain: extract('authDomain'),
-      projectId: extract('projectId'),
-      storageBucket: extract('storageBucket') || undefined,
-      messagingSenderId: extract('messagingSenderId') || undefined,
-      appId: extract('appId'),
-    }
-  }
-
-  if (!candidate.apiKey || !candidate.authDomain || !candidate.projectId || !candidate.appId) {
-    throw new DataError(
-      'Cole o bloco completo do firebaseConfig (precisa conter apiKey, authDomain, projectId e appId).',
-    )
-  }
-
-  return {
-    apiKey: candidate.apiKey.trim(),
-    authDomain: candidate.authDomain.trim(),
-    projectId: candidate.projectId.trim(),
-    storageBucket: candidate.storageBucket?.trim(),
-    messagingSenderId: candidate.messagingSenderId?.trim(),
-    appId: candidate.appId.trim(),
-  }
-}
-
-export function saveRuntimeFirebaseConfig(config: FirebaseWebConfig): void {
-  localStorage.setItem(RUNTIME_FIREBASE_KEY, JSON.stringify(config))
-}
-
-export function clearRuntimeFirebaseConfig(): void {
-  localStorage.removeItem(RUNTIME_FIREBASE_KEY)
-}
-
-export function getActiveFirebaseConfig(): FirebaseWebConfig | null {
-  return readEnvFirebaseConfig() ?? readRuntimeFirebaseConfig()
-}
-
-export const isFirebaseConfigured: boolean = getActiveFirebaseConfig() !== null
 
 let cachedAuth: Auth | null = null
 let recaptchaVerifier: RecaptchaVerifier | null = null
@@ -154,13 +47,39 @@ export function getFirebaseAuthInstance(): Auth | null {
   }
 }
 
-function ensureRecaptchaContainer(): string {
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new DataError(message))
+    }, ms)
+    promise.then(
+      (val) => {
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
+function ensureRecaptchaContainer(visible = false): string {
   const id = 'firebase-recaptcha-invisible'
-  if (typeof document !== 'undefined' && !document.getElementById(id)) {
-    const el = document.createElement('div')
-    el.id = id
-    el.style.display = 'none'
-    document.body.appendChild(el)
+  if (typeof document !== 'undefined') {
+    let el = document.getElementById(id)
+    if (!el) {
+      el = document.createElement('div')
+      el.id = id
+      document.body.appendChild(el)
+    }
+    el.style.position = visible ? 'fixed' : 'fixed'
+    el.style.bottom = '16px'
+    el.style.right = '16px'
+    el.style.zIndex = '9999'
+    el.style.opacity = visible ? '1' : '0.01'
+    el.style.pointerEvents = visible ? 'auto' : 'none'
   }
   return id
 }
@@ -231,17 +150,22 @@ export async function sendFirebaseRealSms(rawPhone: string): Promise<{ target: s
   }
 
   clearRecaptcha()
-  const containerId = ensureRecaptchaContainer()
+  const containerId = ensureRecaptchaContainer(false)
 
   try {
     recaptchaVerifier = new RecaptchaVerifier(auth, containerId, {
       size: 'invisible',
     })
-    pendingSmsConfirmation = await signInWithPhoneNumber(auth, phone, recaptchaVerifier)
+    pendingSmsConfirmation = await withTimeout(
+      signInWithPhoneNumber(auth, phone, recaptchaVerifier),
+      15000,
+      'O Firebase demorou para responder! Confira no Console do Firebase se: (1) "Telefone" está ativado em Authentication → Sign-in method; (2) "harahelkrama-droid.github.io" está em Authentication → Settings → Domínios autorizados; e (3) seu número está em "Números de telefone para teste" (ou plano Blaze ativo).',
+    )
     pendingSmsTarget = phone
     return { target: phone }
   } catch (error) {
     clearRecaptcha()
+    if (error instanceof DataError) throw error
     throw new DataError(translateFirebaseError(error))
   }
 }
