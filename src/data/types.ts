@@ -100,6 +100,36 @@ export interface AnimeListItem extends AnimeBase {
   stats: AnimeStats
   myRating: number | null
   myRequest: boolean
+  myRequestDetail?: VideoRequestInput | null
+}
+
+export type VideoRequestKind =
+  | 'analise'
+  | 'comparacao'
+  | 'teorias'
+  | 'resumo'
+  | 'personagens'
+  | 'outro'
+
+export interface VideoRequestInput {
+  videoType: VideoRequestKind
+  idea: string
+}
+
+export interface VideoRequestEntry {
+  id: string
+  animeId: string
+  userId: string
+  authorName: string
+  videoType: VideoRequestKind
+  idea: string
+  createdAt: string
+}
+
+export interface SiteSupportSettings {
+  livepixUrl: string
+  supportMessage: string
+  monthlyGoalBrl: number | null
 }
 
 export interface AnimeComment {
@@ -228,7 +258,18 @@ export interface DataClient {
 
   // ---- pedidos de vídeo ----
   listMyRequests(userId: string): Promise<string[]>
-  setRequest(userId: string, animeId: string, requested: boolean): Promise<void>
+  listMyRequestDetails?(userId: string): Promise<Record<string, VideoRequestInput>>
+  listAnimeVideoRequests(animeId?: string): Promise<VideoRequestEntry[]>
+  setRequest(
+    userId: string,
+    animeId: string,
+    requested: boolean,
+    detail?: VideoRequestInput & { authorName?: string },
+  ): Promise<void>
+
+  // ---- financiamento / LivePix ----
+  getSupportSettings(): Promise<SiteSupportSettings>
+  updateSupportSettings(settings: SiteSupportSettings): Promise<SiteSupportSettings>
 
   // ---- comentários ----
   listComments(animeId: string): Promise<AnimeComment[]>

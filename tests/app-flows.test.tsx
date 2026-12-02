@@ -159,15 +159,91 @@ describe('Fluxos completos do Meu Diário de Animes', () => {
       expect(stats[created.id]).toMatchObject({ ratingCount: 1, ratingAvg: 10, requestCount: 0 })
     })
 
-    // Pede vídeo
-    const videoBtn = screen.getByRole('button', { name: /Quero vídeo sobre esse/i })
-    await user.click(videoBtn)
+    // Pede vídeo escolhendo o formato (ex.: Comparar animes) e escrevendo na caixa de texto
+    await user.click(screen.getByRole('radio', { name: /Comparar animes/i }))
+    const ideaInput = screen.getByLabelText(
+      /Escreva como você quer esse vídeo/i,
+    )
+    await user.type(
+      ideaInput,
+      'Quero comparar o sistema de magia de Frieren com Dungeon Meshi!',
+    )
+    await user.click(
+      screen.getByRole('button', { name: /Enviar pedido de vídeo/i }),
+    )
+
     await waitFor(async () => {
       const stats = await client.listStats()
       expect(stats[created.id].requestCount).toBe(1)
     })
     expect(
-      await screen.findByRole('button', { name: /Vídeo pedido!/i }),
+      await screen.findByText(/Seu pedido de vídeo foi enviado!/i),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Quero comparar o sistema de magia de Frieren com Dungeon Meshi!/i),
+    ).toBeInTheDocument()
+  })
+
+  it('mostra as ideias de vídeo (análise, comparar animes, teorias) no painel do admin e permite configurar o LivePix', async () => {
+    const client = createLocalData({ storage: null })
+    await client.signUp('harahellima@gmail.com', '123456', 'Harahel')
+    const adminSession = await client.getSession()
+    const created = await client.addAnime(
+      jikanModule.jikanToAnimeInput(FRIEREN_S1),
+      9.8,
+      adminSession!.id,
+    )
+    await client.signOut()
+
+    // Dois inscritos pedem vídeos com tipos e textos diferentes
+    await client.signUp('otaku1@gmail.com', '123456', 'Otaku Teórico')
+    const u1 = await client.getSession()
+    await client.setRequest(u1!.id, created.id, true, {
+      videoType: 'teorias',
+      idea: 'Teoria sobre o passado de Flamme e Serie em Aureole',
+      authorName: 'Otaku Teórico',
+    })
+    await client.signOut()
+
+    await client.signUp('otaku2@gmail.com', '123456', 'Ana Análises')
+    const u2 = await client.getSession()
+    await client.setRequest(u2!.id, created.id, true, {
+      videoType: 'analise',
+      idea: 'Análise completa da direção de arte e da passagem do tempo',
+      authorName: 'Ana Análises',
+    })
+    await client.signOut()
+
+    // Admin entra e vê os pedidos escritos e configura o LivePix
+    await client.signIn('harahellima@gmail.com', '123456')
+    renderApp('/admin?tab=requests', client)
+    const user = userEvent.setup()
+
+    expect(
+      await screen.findByText(/Teoria sobre o passado de Flamme e Serie em Aureole/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Análise completa da direção de arte e da passagem do tempo/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Otaku Teórico')).toBeInTheDocument()
+    expect(screen.getByText('Ana Análises')).toBeInTheDocument()
+
+    // Vai para a aba Apoio (LivePix) e salva o link oficial
+    await user.click(screen.getByRole('tab', { name: /Apoio \(LivePix\)/i }))
+    const urlInput = await screen.findByLabelText(/Link da sua página no LivePix/i)
+    await user.clear(urlInput)
+    await user.type(urlInput, 'https://livepix.gg/meudiarioanimes')
+    await user.click(screen.getByRole('button', { name: /Salvar LivePix/i }))
+
+    await waitFor(async () => {
+      const saved = await client.getSupportSettings()
+      expect(saved.livepixUrl).toBe('https://livepix.gg/meudiarioanimes')
+    })
+
+    // Abre o botão LivePix do cabeçalho e verifica o link configurado
+    const headerSupportBtn = screen.getAllByRole('button', { name: /LivePix · Apoiar/i })[0]
+    await user.click(headerSupportBtn)
+    const link = await screen.findByRole('link', { name: /Abrir LivePix e apoiar com Pix/i })
+    expect(link).toHaveAttribute('href', 'https://livepix.gg/meudiarioanimes')
   })
 })
