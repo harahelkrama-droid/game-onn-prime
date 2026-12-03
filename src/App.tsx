@@ -13,6 +13,7 @@ import AuthCallbackPage from './pages/AuthCallbackPage'
 import HomePage from './pages/HomePage'
 import LoginPage from './pages/LoginPage'
 import NotFoundPage from './pages/NotFoundPage'
+import PromoVideosPage from './pages/PromoVideosPage'
 import RankingPage from './pages/RankingPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 import SignupPage from './pages/SignupPage'
@@ -29,6 +30,7 @@ export function AppRoutes() {
         <Route path="ranking" element={<RankingPage />} />
         <Route path="ja-vi" element={<WatchedListPage />} />
         <Route path="lista/:userId" element={<WatchedListPage />} />
+        <Route path="videos-divulgacao" element={<PromoVideosPage />} />
         <Route
           path="admin"
           element={

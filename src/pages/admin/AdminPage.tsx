@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Clapperboard, Plus, Settings2, Zap } from 'lucide-react'
+import { Clapperboard, Film, Plus, Settings2, Zap } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { AddAnimeTab } from './AddAnimeTab'
 import { ManageTab } from './ManageTab'
+import { PromoVideosTab } from './PromoVideosTab'
 import { RequestsTab } from './RequestsTab'
 import { SupportTab } from './SupportTab'
 
@@ -12,6 +13,7 @@ const TABS = [
   { id: 'manage', label: 'Gerenciar lista', icon: Settings2 },
   { id: 'requests', label: 'Pedidos de vídeo', icon: Clapperboard },
   { id: 'support', label: 'Apoio (LivePix)', icon: Zap },
+  { id: 'videos', label: 'Vídeos prontos', icon: Film },
 ] as const
 
 type TabId = (typeof TABS)[number]['id']
@@ -85,6 +87,7 @@ export default function AdminPage() {
         {tab === 'manage' ? <ManageTab /> : null}
         {tab === 'requests' ? <RequestsTab /> : null}
         {tab === 'support' ? <SupportTab /> : null}
+        {tab === 'videos' ? <PromoVideosTab /> : null}
       </div>
     </div>
   )

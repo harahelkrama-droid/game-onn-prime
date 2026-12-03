@@ -19,6 +19,9 @@ export function Footer() {
         </p>
         <div className="flex flex-wrap items-center justify-center gap-4">
           <LivePixTriggerButton variant="subtle" />
+          <Link to="/videos-divulgacao" className="text-lilac-300 hover:text-lilac-200">
+            Baixar vídeos (.mp4)
+          </Link>
           <Link to="/ranking" className="hover:text-zinc-300">
             Ranking
           </Link>
