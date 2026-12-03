@@ -4,6 +4,7 @@ import { Eye, Home, List, LogIn, LogOut, Shield, Star, Trophy } from 'lucide-rea
 import { useAuth } from '../../context/AuthContext'
 import { useToast } from '../../context/ToastContext'
 import { cn } from '../../lib/cn'
+import { LivePixTriggerButton } from '../support/LivePixSupportModal'
 import { Button } from '../ui/Button'
 
 export const NAV_ITEMS = [
@@ -183,6 +184,7 @@ export function Header() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <LivePixTriggerButton variant="header" />
           {user ? (
             <UserMenu />
           ) : (

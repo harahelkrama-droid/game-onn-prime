@@ -5,7 +5,7 @@ import { CommentsSection } from '../components/anime/CommentsSection'
 import { OwnerRatingEditor } from '../components/anime/OwnerRatingInput'
 import { RatingHistogram } from '../components/anime/RatingHistogram'
 import { RatingPicker } from '../components/anime/RatingPicker'
-import { VideoRequestButton } from '../components/anime/VideoRequestButton'
+import { VideoRequestPanel } from '../components/anime/VideoRequestButton'
 import { Button } from '../components/ui/Button'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { CoverImage } from '../components/ui/CoverImage'
@@ -15,7 +15,7 @@ import { ShareBar } from '../components/ui/ShareBar'
 import { useAnimes } from '../context/AnimesContext'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
-import type { Anime } from '../data'
+import type { Anime, VideoRequestInput } from '../data'
 import { cn } from '../lib/cn'
 import {
   episodesLabel,
@@ -73,7 +73,8 @@ export default function AnimeDetailPage() {
     refresh,
     rate,
     unrate,
-    toggleRequest,
+    submitVideoRequest,
+    cancelVideoRequest,
     setOwnerRating,
     deleteAnime,
   } = useAnimes()
@@ -196,16 +197,29 @@ export default function AnimeDetailPage() {
     }
   }
 
-  const handleRequest = async () => {
+  const handleSubmitRequest = async (input: VideoRequestInput) => {
     setBusyRequest(true)
     try {
-      await toggleRequest(item.id)
+      const wasRequested = item.myRequest
+      await submitVideoRequest(item.id, input)
       toast(
-        item.myRequest
-          ? 'Pedido cancelado.'
-          : 'Pedido registrado! Quanto mais gente pedir, mais chance de virar vídeo.',
-        item.myRequest ? 'info' : 'success',
+        wasRequested
+          ? 'Seu pedido de vídeo foi atualizado!'
+          : 'Pedido de vídeo enviado! Sua sugestão já aparece no painel de pedidos.',
+        'success',
       )
+    } catch (e) {
+      toast(messageOf(e), 'error')
+    } finally {
+      setBusyRequest(false)
+    }
+  }
+
+  const handleCancelRequest = async () => {
+    setBusyRequest(true)
+    try {
+      await cancelVideoRequest(item.id)
+      toast('Pedido de vídeo retirado.', 'info')
     } catch (e) {
       toast(messageOf(e), 'error')
     } finally {
@@ -492,30 +506,17 @@ export default function AnimeDetailPage() {
             )}
           </div>
 
-          <div className="rounded-2xl bg-night-850 p-5 ring-1 ring-white/8 sm:p-6">
-            <h2 className="mb-1 font-display text-lg font-bold text-zinc-100">Próximo vídeo</h2>
-            <p className="mb-4 text-sm text-zinc-400">
-              Quer um vídeo sobre esse anime? Peça aqui — os mais pedidos viram vídeo.
-            </p>
-            {user ? (
-              <VideoRequestButton
-                requested={item.myRequest}
-                count={item.stats.requestCount}
-                onToggle={() => void handleRequest()}
-                busy={busyRequest}
-              />
-            ) : (
-              <>
-                <VideoRequestButton
-                  requested={false}
-                  count={item.stats.requestCount}
-                  onToggle={() => undefined}
-                  disabled
-                />
-                <p className="mt-2 text-xs text-zinc-500">Entre na sua conta para pedir.</p>
-              </>
-            )}
-          </div>
+          <VideoRequestPanel
+            animeTitle={item.title}
+            requested={item.myRequest}
+            currentDetail={item.myRequestDetail ?? null}
+            count={item.stats.requestCount}
+            isLoggedIn={Boolean(user)}
+            loginRedirectPath={`/animes/${item.id}`}
+            busy={busyRequest}
+            onSubmit={handleSubmitRequest}
+            onCancel={handleCancelRequest}
+          />
 
           {isAdmin ? (
             <div className="rounded-2xl bg-night-850 p-5 ring-1 ring-gold-400/20 sm:p-6">

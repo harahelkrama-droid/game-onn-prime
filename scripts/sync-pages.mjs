@@ -24,6 +24,13 @@ rmSync(rootAssets, { recursive: true, force: true })
 mkdirSync(rootAssets, { recursive: true })
 cpSync(resolve(dist, 'assets'), rootAssets, { recursive: true })
 
+// Se houver vídeos de divulgação em dist/videos, sincroniza na raiz também
+if (existsSync(resolve(dist, 'videos'))) {
+  const rootVideos = resolve(root, 'videos')
+  mkdirSync(rootVideos, { recursive: true })
+  cpSync(resolve(dist, 'videos'), rootVideos, { recursive: true })
+}
+
 cpSync(resolve(dist, 'app.html'), resolve(root, 'index.html'))
 cpSync(resolve(dist, '404.html'), resolve(root, '404.html'))
 cpSync(resolve(dist, 'favicon.svg'), resolve(root, 'favicon.svg'))

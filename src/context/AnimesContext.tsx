@@ -16,6 +16,8 @@ import {
   type AnimeListItem,
   type AnimeStats,
   type DataClient,
+  type SiteSupportSettings,
+  type VideoRequestInput,
 } from '../data'
 import { useAuth } from './AuthContext'
 
@@ -35,6 +37,10 @@ interface AnimesContextValue {
   rate: (animeId: string, score: number) => Promise<void>
   unrate: (animeId: string) => Promise<void>
   toggleRequest: (animeId: string) => Promise<void>
+  submitVideoRequest: (animeId: string, input: VideoRequestInput) => Promise<void>
+  cancelVideoRequest: (animeId: string) => Promise<void>
+  supportSettings: SiteSupportSettings
+  saveSupportSettings: (next: SiteSupportSettings) => Promise<SiteSupportSettings>
   /** só no modo demonstração: cria animes de exemplo */
   seedDemo: () => Promise<number>
 }
@@ -66,6 +72,13 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
   const [stats, setStats] = useState<Record<string, AnimeStats>>({})
   const [myRatings, setMyRatings] = useState<Record<string, number>>({})
   const [myRequests, setMyRequests] = useState<string[]>([])
+  const [myRequestDetails, setMyRequestDetails] = useState<Record<string, VideoRequestInput>>({})
+  const [supportSettings, setSupportSettings] = useState<SiteSupportSettings>({
+    livepixUrl: import.meta.env.VITE_LIVEPIX_URL?.trim() || '',
+    supportMessage:
+      'Curtiu o Meu Diário de Animes? Apoie pelo LivePix para manter o projeto no ar, trazer novas melhorias e impulsionar os próximos vídeos!',
+    monthlyGoalBrl: 150,
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -79,9 +92,14 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
 
   const refresh = useCallback(async () => {
     try {
-      const [list, nextStats] = await Promise.all([client.listAnimes(), client.listStats()])
+      const [list, nextStats, nextSupport] = await Promise.all([
+        client.listAnimes(),
+        client.listStats(),
+        client.getSupportSettings().catch(() => null),
+      ])
       setAnimes(list)
       setStats(nextStats)
+      if (nextSupport) setSupportSettings(nextSupport)
       setError(null)
     } catch (e) {
       setError(messageOf(e))
@@ -98,20 +116,27 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
     if (!userId) {
       setMyRatings({})
       setMyRequests([])
+      setMyRequestDetails({})
       return
     }
 
     let active = true
-    Promise.all([client.listMyRatings(userId), client.listMyRequests(userId)])
-      .then(([ratings, requests]) => {
+    Promise.all([
+      client.listMyRatings(userId),
+      client.listMyRequests(userId),
+      client.listMyRequestDetails ? client.listMyRequestDetails(userId) : Promise.resolve({}),
+    ])
+      .then(([ratings, requests, details]) => {
         if (!active) return
         setMyRatings(ratings)
         setMyRequests(requests)
+        setMyRequestDetails(details)
       })
       .catch(() => {
         if (!active) return
         setMyRatings({})
         setMyRequests([])
+        setMyRequestDetails({})
       })
 
     return () => {
@@ -199,25 +224,88 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
     [client, userId, myRatings, refreshStats],
   )
 
+  const submitVideoRequest = useCallback(
+    async (animeId: string, input: VideoRequestInput) => {
+      if (!userId) throw new DataError('Entre na sua conta para pedir um vídeo.')
+      const wasRequested = myRequests.includes(animeId)
+      const prevDetail = myRequestDetails[animeId]
+      const normalized: VideoRequestInput = {
+        videoType: input.videoType,
+        idea: input.idea.trim().slice(0, 500),
+      }
+
+      if (!wasRequested) {
+        setMyRequests((current) => [...current, animeId])
+      }
+      setMyRequestDetails((current) => ({ ...current, [animeId]: normalized }))
+
+      try {
+        await client.setRequest(userId, animeId, true, {
+          ...normalized,
+          authorName: user?.name || 'Otaku',
+        })
+        await refreshStats()
+      } catch (e) {
+        if (!wasRequested) {
+          setMyRequests((current) => current.filter((id) => id !== animeId))
+        }
+        setMyRequestDetails((current) => {
+          const next = { ...current }
+          if (prevDetail) next[animeId] = prevDetail
+          else delete next[animeId]
+          return next
+        })
+        throw e
+      }
+    },
+    [client, userId, user?.name, myRequests, myRequestDetails, refreshStats],
+  )
+
+  const cancelVideoRequest = useCallback(
+    async (animeId: string) => {
+      if (!userId) throw new DataError('Entre na sua conta para gerenciar pedidos.')
+      const wasRequested = myRequests.includes(animeId)
+      const prevDetail = myRequestDetails[animeId]
+
+      setMyRequests((current) => current.filter((id) => id !== animeId))
+      setMyRequestDetails((current) => {
+        const next = { ...current }
+        delete next[animeId]
+        return next
+      })
+
+      try {
+        await client.setRequest(userId, animeId, false)
+        await refreshStats()
+      } catch (e) {
+        if (wasRequested) setMyRequests((current) => [...current, animeId])
+        if (prevDetail) setMyRequestDetails((current) => ({ ...current, [animeId]: prevDetail }))
+        throw e
+      }
+    },
+    [client, userId, myRequests, myRequestDetails, refreshStats],
+  )
+
   const toggleRequest = useCallback(
     async (animeId: string) => {
       if (!userId) throw new DataError('Entre na sua conta para pedir um vídeo.')
       const wasRequested = myRequests.includes(animeId)
-      setMyRequests((current) =>
-        wasRequested ? current.filter((id) => id !== animeId) : [...current, animeId],
-      )
-
-      try {
-        await client.setRequest(userId, animeId, !wasRequested)
-        await refreshStats()
-      } catch (e) {
-        setMyRequests((current) =>
-          wasRequested ? [...current, animeId] : current.filter((id) => id !== animeId),
-        )
-        throw e
+      if (wasRequested) {
+        await cancelVideoRequest(animeId)
+      } else {
+        await submitVideoRequest(animeId, { videoType: 'analise', idea: '' })
       }
     },
-    [client, userId, myRequests, refreshStats],
+    [userId, myRequests, cancelVideoRequest, submitVideoRequest],
+  )
+
+  const saveSupportSettings = useCallback(
+    async (next: SiteSupportSettings) => {
+      const saved = await client.updateSupportSettings(next)
+      setSupportSettings(saved)
+      return saved
+    },
+    [client],
   )
 
   const seedDemo = useCallback(async () => {
@@ -234,8 +322,9 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
       stats: stats[anime.id] ?? EMPTY_STATS,
       myRating: myRatings[anime.id] ?? null,
       myRequest: requested.has(anime.id),
+      myRequestDetail: myRequestDetails[anime.id] ?? null,
     }))
-  }, [animes, stats, myRatings, myRequests])
+  }, [animes, stats, myRatings, myRequests, myRequestDetails])
 
   const byMalId = useMemo(() => {
     const map = new Map<number, AnimeListItem>()
@@ -257,6 +346,10 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
       rate,
       unrate,
       toggleRequest,
+      submitVideoRequest,
+      cancelVideoRequest,
+      supportSettings,
+      saveSupportSettings,
       seedDemo,
     }),
     [
@@ -272,6 +365,10 @@ export function AnimesProvider({ children, client = defaultData }: AnimesProvide
       rate,
       unrate,
       toggleRequest,
+      submitVideoRequest,
+      cancelVideoRequest,
+      supportSettings,
+      saveSupportSettings,
       seedDemo,
     ],
   )

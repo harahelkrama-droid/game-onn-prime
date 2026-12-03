@@ -43,6 +43,10 @@ import {
   type Profile,
   type PublicUserProfile,
   type SignUpResult,
+  type SiteSupportSettings,
+  type VideoRequestEntry,
+  type VideoRequestInput,
+  type VideoRequestKind,
   type WatchedAnime,
   type WatchedAnimeInput,
 } from './types'
@@ -81,6 +85,10 @@ interface DemoState {
   ratings: Record<string, Record<string, number>>
   /** animeId → lista de userIds que pediram vídeo */
   requests: Record<string, string[]>
+  /** animeId → userId → detalhes do pedido de vídeo */
+  requestDetails: Record<string, Record<string, VideoRequestEntry>>
+  /** configuração do LivePix / apoio */
+  supportSettings: SiteSupportSettings
   /** animeId → lista de comentários */
   comments: Record<string, AnimeComment[]>
   /** userId → lista de animes assistidos */
@@ -98,6 +106,13 @@ export interface LocalDataOptions {
   fixedOtpCode?: string
 }
 
+const DEFAULT_SUPPORT_SETTINGS: SiteSupportSettings = {
+  livepixUrl: import.meta.env.VITE_LIVEPIX_URL?.trim() || '',
+  supportMessage:
+    'Curtiu o Meu Diário de Animes? Apoie pelo LivePix para manter o projeto no ar, trazer novas melhorias e impulsionar os próximos vídeos!',
+  monthlyGoalBrl: 150,
+}
+
 function emptyState(): DemoState {
   return {
     users: {},
@@ -105,6 +120,8 @@ function emptyState(): DemoState {
     animes: [],
     ratings: {},
     requests: {},
+    requestDetails: {},
+    supportSettings: { ...DEFAULT_SUPPORT_SETTINGS },
     comments: {},
     watched: {},
     otps: {},
@@ -211,6 +228,11 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         animes: Array.isArray(parsed.animes) ? parsed.animes : [],
         ratings: parsed.ratings ?? {},
         requests: parsed.requests ?? {},
+        requestDetails: parsed.requestDetails ?? {},
+        supportSettings: {
+          ...DEFAULT_SUPPORT_SETTINGS,
+          ...(parsed.supportSettings ?? {}),
+        },
         comments: parsed.comments ?? {},
         watched: parsed.watched ?? {},
         otps: parsed.otps ?? {},
@@ -760,18 +782,108 @@ export function createLocalData(options: LocalDataOptions = {}): DataClient {
         .map(([animeId]) => animeId)
     },
 
-    async setRequest(userId, animeId, requested) {
+    async listMyRequestDetails(userId) {
+      const state = read()
+      const out: Record<string, VideoRequestInput> = {}
+      for (const [animeId, byUser] of Object.entries(state.requestDetails)) {
+        const entry = byUser[userId]
+        if (entry) {
+          out[animeId] = { videoType: entry.videoType, idea: entry.idea }
+        }
+      }
+      return out
+    },
+
+    async listAnimeVideoRequests(animeId) {
+      const state = read()
+      const collect = (targetId: string): VideoRequestEntry[] => {
+        const byUser = state.requestDetails[targetId] ?? {}
+        const entries = Object.values(byUser)
+        // garante compatibilidade com pedidos antigos sem detalhe
+        for (const userId of state.requests[targetId] ?? []) {
+          if (!byUser[userId]) {
+            entries.push({
+              id: `${targetId}:${userId}`,
+              animeId: targetId,
+              userId,
+              authorName: state.users[userId]?.name || 'Otaku',
+              videoType: 'analise',
+              idea: '',
+              createdAt: new Date(0).toISOString(),
+            })
+          }
+        }
+        return entries.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      }
+
+      if (animeId) return collect(animeId)
+      return state.animes.flatMap((a) => collect(a.id))
+    },
+
+    async setRequest(userId, animeId, requested, detail) {
       const state = read()
       requireAnime(state, animeId)
       const current = state.requests[animeId] ?? []
       const has = current.includes(userId)
-      if (requested && !has) {
-        state.requests[animeId] = [...current, userId]
+
+      if (requested) {
+        if (!has) {
+          state.requests[animeId] = [...current, userId]
+        }
+        const cleanIdea = (detail?.idea ?? '').trim().slice(0, 500)
+        const videoType: VideoRequestKind = detail?.videoType ?? 'analise'
+        const authorName =
+          detail?.authorName?.trim() || state.users[userId]?.name || 'Otaku'
+        const prev = state.requestDetails[animeId]?.[userId]
+        state.requestDetails[animeId] = {
+          ...(state.requestDetails[animeId] ?? {}),
+          [userId]: {
+            id: prev?.id ?? uid(),
+            animeId,
+            userId,
+            authorName,
+            videoType,
+            idea: cleanIdea,
+            createdAt: prev?.createdAt ?? new Date().toISOString(),
+          },
+        }
         write(state)
-      } else if (!requested && has) {
-        state.requests[animeId] = current.filter((id) => id !== userId)
+      } else {
+        if (has) {
+          state.requests[animeId] = current.filter((id) => id !== userId)
+        }
+        if (state.requestDetails[animeId]?.[userId]) {
+          const next = { ...state.requestDetails[animeId] }
+          delete next[userId]
+          state.requestDetails[animeId] = next
+        }
         write(state)
       }
+    },
+
+    // ---- financiamento / LivePix -----------------------------------------
+    async getSupportSettings(): Promise<SiteSupportSettings> {
+      return { ...read().supportSettings }
+    },
+
+    async updateSupportSettings(nextSettings: SiteSupportSettings): Promise<SiteSupportSettings> {
+      const state = read()
+      const cleanUrl = nextSettings.livepixUrl.trim()
+      if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+        throw new DataError('Informe o link completo começando com https:// (ex.: https://livepix.gg/seunome).')
+      }
+      state.supportSettings = {
+        livepixUrl: cleanUrl,
+        supportMessage:
+          nextSettings.supportMessage.trim().slice(0, 400) ||
+          DEFAULT_SUPPORT_SETTINGS.supportMessage,
+        monthlyGoalBrl:
+          nextSettings.monthlyGoalBrl && nextSettings.monthlyGoalBrl > 0
+            ? Math.round(nextSettings.monthlyGoalBrl)
+            : null,
+      }
+      write(state)
+      return { ...state.supportSettings }
     },
 
     // ---- comentários -----------------------------------------------------

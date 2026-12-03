@@ -18,6 +18,9 @@ import {
   type Profile,
   type PublicUserProfile,
   type SignUpResult,
+  type SiteSupportSettings,
+  type VideoRequestInput,
+  type VideoRequestKind,
   type WatchedAnime,
   type WatchedAnimeInput,
 } from './types'
@@ -687,12 +690,110 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
       return (data as Array<{ anime_id: string }>).map((row) => row.anime_id)
     },
 
-    async setRequest(userId, animeId, requested) {
-      if (requested) {
-        const { error } = await client
+    async listMyRequestDetails(userId) {
+      const { data, error } = await client
+        .from('video_requests')
+        .select('anime_id, video_type, idea')
+        .eq('user_id', userId)
+      if (error) {
+        // Fallback gracioso caso o banco antigo ainda não tenha as colunas novas
+        return {}
+      }
+      const out: Record<string, VideoRequestInput> = {}
+      for (const row of data as Array<{
+        anime_id: string
+        video_type?: string | null
+        idea?: string | null
+      }>) {
+        out[row.anime_id] = {
+          videoType: (row.video_type as VideoRequestKind) || 'analise',
+          idea: row.idea ?? '',
+        }
+      }
+      return out
+    },
+
+    async listAnimeVideoRequests(animeId) {
+      let query = client
+        .from('video_requests')
+        .select('id, anime_id, user_id, author_name, video_type, idea, created_at')
+        .order('created_at', { ascending: false })
+        .limit(500)
+      if (animeId) query = query.eq('anime_id', animeId)
+
+      const { data, error } = await query
+      if (error) {
+        // Fallback caso o schema novo ainda não tenha sido rodado no Supabase
+        let basicQuery = client
           .from('video_requests')
-          .insert({ anime_id: animeId, user_id: userId })
-        if (error && error.code !== '23505') throwDb(error)
+          .select('id, anime_id, user_id, created_at')
+          .order('created_at', { ascending: false })
+          .limit(500)
+        if (animeId) basicQuery = basicQuery.eq('anime_id', animeId)
+        const basic = await basicQuery
+        if (basic.error) throwDb(basic.error)
+        return (
+          basic.data as Array<{
+            id: string
+            anime_id: string
+            user_id: string
+            created_at: string
+          }>
+        ).map((row) => ({
+          id: row.id,
+          animeId: row.anime_id,
+          userId: row.user_id,
+          authorName: 'Otaku',
+          videoType: 'analise' as VideoRequestKind,
+          idea: '',
+          createdAt: row.created_at,
+        }))
+      }
+
+      return (
+        data as Array<{
+          id: string
+          anime_id: string
+          user_id: string
+          author_name?: string | null
+          video_type?: string | null
+          idea?: string | null
+          created_at: string
+        }>
+      ).map((row) => ({
+        id: row.id,
+        animeId: row.anime_id,
+        userId: row.user_id,
+        authorName: row.author_name || 'Otaku',
+        videoType: ((row.video_type as VideoRequestKind) || 'analise'),
+        idea: row.idea ?? '',
+        createdAt: row.created_at,
+      }))
+    },
+
+    async setRequest(userId, animeId, requested, detail) {
+      if (requested) {
+        const cleanIdea = (detail?.idea ?? '').trim().slice(0, 500)
+        const videoType: VideoRequestKind = detail?.videoType ?? 'analise'
+        const authorName = detail?.authorName?.trim() || 'Otaku'
+
+        const { error } = await client.from('video_requests').upsert(
+          {
+            anime_id: animeId,
+            user_id: userId,
+            author_name: authorName,
+            video_type: videoType,
+            idea: cleanIdea || null,
+          },
+          { onConflict: 'anime_id,user_id' },
+        )
+        if (error) {
+          // Fallback para tabela sem as colunas novas
+          const basic = await client
+            .from('video_requests')
+            .insert({ anime_id: animeId, user_id: userId })
+          if (basic.error && basic.error.code !== '23505') throwDb(basic.error)
+        }
         return
       }
 
@@ -702,6 +803,83 @@ export function createSupabaseData(client: SupabaseClient): DataClient {
         .eq('anime_id', animeId)
         .eq('user_id', userId)
       if (error) throwDb(error)
+    },
+
+    // ---- financiamento / LivePix -----------------------------------------
+    async getSupportSettings(): Promise<SiteSupportSettings> {
+      const defaultSettings: SiteSupportSettings = {
+        livepixUrl: import.meta.env.VITE_LIVEPIX_URL?.trim() || '',
+        supportMessage:
+          'Curtiu o Meu Diário de Animes? Apoie pelo LivePix para manter o projeto no ar, trazer novas melhorias e impulsionar os próximos vídeos!',
+        monthlyGoalBrl: 150,
+      }
+      try {
+        const { data, error } = await client
+          .from('site_settings')
+          .select('livepix_url, support_message, monthly_goal_brl')
+          .eq('id', 1)
+          .maybeSingle()
+        if (!error && data) {
+          return {
+            livepixUrl: (data.livepix_url as string) || defaultSettings.livepixUrl,
+            supportMessage:
+              (data.support_message as string) || defaultSettings.supportMessage,
+            monthlyGoalBrl:
+              typeof data.monthly_goal_brl === 'number' ? data.monthly_goal_brl : null,
+          }
+        }
+      } catch {
+        // segue para fallback localStorage
+      }
+      try {
+        const cached = localStorage.getItem('diario-animes:support-settings:v1')
+        if (cached) return { ...defaultSettings, ...JSON.parse(cached) }
+      } catch {
+        // ignora
+      }
+      return defaultSettings
+    },
+
+    async updateSupportSettings(nextSettings: SiteSupportSettings): Promise<SiteSupportSettings> {
+      const cleanUrl = nextSettings.livepixUrl.trim()
+      if (cleanUrl && !/^https?:\/\//i.test(cleanUrl)) {
+        throw new DataError(
+          'Informe o link completo começando com https:// (ex.: https://livepix.gg/seunome).',
+        )
+      }
+      const normalized: SiteSupportSettings = {
+        livepixUrl: cleanUrl,
+        supportMessage:
+          nextSettings.supportMessage.trim().slice(0, 400) ||
+          'Apoie pelo LivePix para manter o site no ar, financiar melhorias e impulsionar novos vídeos!',
+        monthlyGoalBrl:
+          nextSettings.monthlyGoalBrl && nextSettings.monthlyGoalBrl > 0
+            ? Math.round(nextSettings.monthlyGoalBrl)
+            : null,
+      }
+      try {
+        localStorage.setItem(
+          'diario-animes:support-settings:v1',
+          JSON.stringify(normalized),
+        )
+      } catch {
+        // ignora
+      }
+      const { error } = await client.from('site_settings').upsert(
+        {
+          id: 1,
+          livepix_url: normalized.livepixUrl,
+          support_message: normalized.supportMessage,
+          monthly_goal_brl: normalized.monthlyGoalBrl,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' },
+      )
+      // Se a tabela site_settings ainda não existir no banco antigo, mantém salvo localmente sem quebrar
+      if (error && error.code !== '42P01' && error.code !== 'PGRST205') {
+        throwDb(error)
+      }
+      return normalized
     },
 
     // ---- comentários -----------------------------------------------------

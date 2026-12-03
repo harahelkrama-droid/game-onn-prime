@@ -235,15 +235,39 @@ create table if not exists public.ratings (
 );
 
 -- ---------------------------------------------------------------------------
--- 4) Pedidos de vídeo ("Quero vídeo sobre esse")
+-- 4) Pedidos de vídeo ("Quero vídeo sobre esse" + tipo e descrição da ideia)
 -- ---------------------------------------------------------------------------
 create table if not exists public.video_requests (
   id uuid primary key default gen_random_uuid(),
   anime_id uuid not null references public.animes (id) on delete cascade,
   user_id uuid not null references auth.users (id) on delete cascade,
+  author_name text not null default 'Otaku',
+  video_type text not null default 'analise',
+  idea text check (idea is null or char_length(idea) <= 500),
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   unique (anime_id, user_id)
 );
+
+alter table public.video_requests add column if not exists author_name text not null default 'Otaku';
+alter table public.video_requests add column if not exists video_type text not null default 'analise';
+alter table public.video_requests add column if not exists idea text;
+alter table public.video_requests add column if not exists updated_at timestamptz not null default now();
+
+-- ---------------------------------------------------------------------------
+-- 4b) Configuração pública do site (LivePix / financiamento do projeto)
+-- ---------------------------------------------------------------------------
+create table if not exists public.site_settings (
+  id smallint primary key default 1 check (id = 1),
+  livepix_url text not null default '',
+  support_message text not null default 'Apoie pelo LivePix para manter o site no ar, financiar melhorias e impulsionar novos vídeos!',
+  monthly_goal_brl integer,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.site_settings (id)
+values (1)
+on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------------
 -- 5) Comentários nos animes
@@ -315,6 +339,7 @@ alter table public.profiles enable row level security;
 alter table public.animes enable row level security;
 alter table public.ratings enable row level security;
 alter table public.video_requests enable row level security;
+alter table public.site_settings enable row level security;
 alter table public.comments enable row level security;
 alter table public.watched_animes enable row level security;
 
@@ -396,11 +421,31 @@ create policy "video_requests_insert_own"
   to authenticated
   with check ((select auth.uid()) = user_id);
 
+drop policy if exists "video_requests_update_own" on public.video_requests;
+create policy "video_requests_update_own"
+  on public.video_requests for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
 drop policy if exists "video_requests_delete_own" on public.video_requests;
 create policy "video_requests_delete_own"
   on public.video_requests for delete
   to authenticated
   using ((select auth.uid()) = user_id);
+
+drop policy if exists "site_settings_select_all" on public.site_settings;
+create policy "site_settings_select_all"
+  on public.site_settings for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "site_settings_upsert_admin" on public.site_settings;
+create policy "site_settings_upsert_admin"
+  on public.site_settings for all
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
 
 -- Comentários: leitura pública, autor cria, autor ou admin apaga
 drop policy if exists "comments_select_all" on public.comments;
@@ -475,8 +520,8 @@ group by a.id;
 -- ---------------------------------------------------------------------------
 grant usage on schema public to anon, authenticated;
 
-grant select on public.animes, public.ratings, public.video_requests, public.comments, public.watched_animes to anon, authenticated;
-grant insert, update, delete on public.animes, public.ratings, public.video_requests, public.watched_animes to authenticated;
+grant select on public.animes, public.ratings, public.video_requests, public.site_settings, public.comments, public.watched_animes to anon, authenticated;
+grant insert, update, delete on public.animes, public.ratings, public.video_requests, public.site_settings, public.watched_animes to authenticated;
 grant insert, delete on public.comments to authenticated;
 grant select, update on public.profiles to authenticated;
 grant select on public.anime_stats, public.public_profiles to anon, authenticated;

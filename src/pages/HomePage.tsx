@@ -11,6 +11,7 @@ import {
 import { AnimeGrid, AnimeGridSkeleton } from '../components/anime/AnimeGrid'
 import { RankingList } from '../components/ranking/RankingList'
 import { SeasonSection } from '../components/season/SeasonSection'
+import { LivePixTriggerButton } from '../components/support/LivePixSupportModal'
 import { Button } from '../components/ui/Button'
 import { EmptyState, Skeleton } from '../components/ui/Feedback'
 import { useAnimes } from '../context/AnimesContext'
@@ -84,11 +85,10 @@ function Hero() {
           </h1>
 
           <p className="mt-4 max-w-xl text-base leading-relaxed text-zinc-400 sm:text-lg">
-            Dê sua nota de 0 a 10, veja a média de quem assistiu e peça o próximo vídeo. Sem login
-            você navega à vontade; com login você vota.
+            Dê sua nota de 0 a 10, veja a média de quem assistiu e peça o próximo vídeo (análise, comparar animes ou teorias). Você também pode apoiar o projeto pelo LivePix!
           </p>
 
-          <div className="mt-7 flex flex-wrap gap-3">
+          <div className="mt-7 flex flex-wrap items-center gap-3">
             {!user ? (
               <>
                 <Link to="/entrar">
@@ -119,6 +119,7 @@ function Hero() {
                 </Button>
               </Link>
             )}
+            <LivePixTriggerButton variant="banner" />
           </div>
 
           <dl className="mt-8 grid max-w-md grid-cols-3 gap-3">
