@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+videos/
 
 # Variáveis de ambiente (nunca commitar)
 .env

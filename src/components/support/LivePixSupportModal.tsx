@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Copy, ExternalLink, Heart, QrCode, Shield, Sparkles, X, Zap } from 'lucide-react'
 import { useAnimes } from '../../context/AnimesContext'
@@ -41,7 +42,7 @@ export function LivePixSupportModal({
     }
   }
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -176,6 +177,10 @@ export function LivePixSupportModal({
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent
 }
 
 interface LivePixTriggerButtonProps {
